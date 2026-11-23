@@ -1,0 +1,9 @@
+**/node_modules
+web/dist
+app/
+data/
+design/
+tools/sample-library/books
+.git
+**/.dart_tool
+**/build

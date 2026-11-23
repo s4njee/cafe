@@ -1,0 +1,13 @@
+/* Injected into EPUB content frames by the web reader so books can use the bundled fonts. */
+@font-face {
+  font-family: 'Literata';
+  src: url('Literata.ttf') format('truetype');
+  font-weight: 200 900;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Literata';
+  src: url('Literata-Italic.ttf') format('truetype');
+  font-weight: 200 900;
+  font-style: italic;
+}

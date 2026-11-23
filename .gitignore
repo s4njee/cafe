@@ -1,0 +1,23 @@
+# Runtime data (database, covers, backups)
+/data/
+.env
+
+# Sample library downloads
+/tools/sample-library/books/
+
+# Go
+/server/bin/
+
+# Node
+node_modules/
+/web/dist/
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Spike copies of sample books / generated outputs
+/spikes/readium_spike/assets/books/
+/server/internal/rwpm/probe_tmp/
