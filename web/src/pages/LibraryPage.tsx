@@ -68,7 +68,8 @@ function BookIcon({ size }: { size: number }) {
   </svg>
 }
 
-export function LibraryPage({ headerActions }: { headerActions: ReactNode }) {
+/** `emptyLibrary` replaces the shelves when there are no books at all (Monterrey Desktop's welcome). */
+export function LibraryPage({ headerActions, emptyLibrary }: { headerActions: ReactNode; emptyLibrary?: ReactNode }) {
   const [filters, setFilters] = useState(readFilters)
   const [coverWidth, setCoverWidth] = useCoverWidth()
   const [search, setSearch] = useState(() => Boolean(readFilters().query))
@@ -94,11 +95,14 @@ export function LibraryPage({ headerActions }: { headerActions: ReactNode }) {
     const refresh = (event: Event) => {
       if (event.type === 'focus' || (event as PageTransitionEvent).persisted) setRevision((n) => n + 1)
     }
+    const changed = () => setRevision((n) => n + 1)
     window.addEventListener('focus', refresh)
     window.addEventListener('pageshow', refresh)
+    window.addEventListener('monterrey:library-changed', changed)
     return () => {
       window.removeEventListener('focus', refresh)
       window.removeEventListener('pageshow', refresh)
+      window.removeEventListener('monterrey:library-changed', changed)
     }
   }, [])
 
@@ -269,6 +273,6 @@ export function LibraryPage({ headerActions }: { headerActions: ReactNode }) {
           </button>
         </div>}
       </>
-    ) : <p className={styles.shelfStatus}>{emptyText}</p>)}
+    ) : emptyLibrary && home?.total === 0 && !isSearching ? emptyLibrary : <p className={styles.shelfStatus}>{emptyText}</p>)}
   </>
 }

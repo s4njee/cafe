@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Monterrey",
+  "mainBinaryName": "monterrey",
+  "version": "0.1.0",
+  "identifier": "dev.monterrey.desktop",
+  "build": {
+    "beforeBuildCommand": "npm --prefix ../web run build",
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm"],
+    "category": "Education",
+    "shortDescription": "A small EPUB and comic reader",
+    "longDescription": "Monterrey reads EPUB, CBZ and CBR files from your disk, in a calm coffee-and-paper design. It can also read and sync the library on a Monterrey server.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "fileAssociations": [
+      { "ext": ["epub"], "mimeType": "application/epub+zip", "name": "EPUB book", "role": "Viewer" },
+      { "ext": ["cbz"], "mimeType": "application/vnd.comicbook+zip", "name": "Comic book (CBZ)", "role": "Viewer" },
+      { "ext": ["cbr"], "mimeType": "application/vnd.comicbook-rar", "name": "Comic book (CBR)", "role": "Viewer" }
+    ],
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"] },
+      "rpm": { "depends": ["webkit2gtk4.1", "gtk3"] }
+    }
+  }
+}

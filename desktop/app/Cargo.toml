@@ -1,0 +1,19 @@
+[package]
+name = "monterrey-desktop"
+description = "Monterrey Desktop: a small EPUB and comic reader"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "monterrey"
+path = "src/main.rs"
+
+[dependencies]
+monterrey-core = { path = "../core" }
+serde_json = "1"
+tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "compression"] }
+tauri-plugin-dialog = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false , features = [] }

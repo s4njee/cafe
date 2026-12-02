@@ -94,6 +94,23 @@ deploy-ios: ## Build on the Mac and install on the iOS device in deploy.env (see
 deploy-status: ## Server URL, health, setup state and last scan
 	tools/deploy.sh status
 
+# --- desktop (Tauri; see desktop/README.md) ---------------------------------------
+.PHONY: desktop-run desktop-test desktop-lint desktop-bundle desktop-size
+desktop-run: web-build ## Run Monterrey Desktop (release build) with the files in ARGS
+	cd desktop && cargo run --release -p monterrey-desktop -- $(ARGS)
+
+desktop-test: ## Rust core tests (reads tools/sample-library if downloaded)
+	cd desktop && cargo test -p monterrey-core
+
+desktop-lint: ## rustfmt + clippy for the desktop crates
+	cd desktop && cargo fmt --check && cargo clippy -p monterrey-core -p monterrey-desktop -- -D warnings
+
+desktop-bundle: web/node_modules ## Build the .deb and .rpm (cargo tauri build)
+	cd desktop/app && cargo tauri build
+
+desktop-size: ## Fail if the binary or a bundle is over the 20 MB budget
+	desktop/tools/size-check.sh
+
 # --- everything -----------------------------------------------------------------
 .PHONY: test lint build docker-build ci-local
 ci-local: ## Run the CI workflow's jobs locally in clean containers

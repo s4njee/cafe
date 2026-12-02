@@ -517,3 +517,37 @@ button.avatar {
   .headerActions { gap: 6px; }
   .headerActions .circleButton, .headerActions .avatar { width: 34px; height: 34px; }
 }
+
+/* --- desktop (Monterrey Desktop: platform.ts) ---------------------------------- */
+.primaryButton {
+  font: 600 14px var(--font-sans);
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 10px 20px;
+  cursor: pointer;
+}
+.primaryButton:disabled,
+.secondaryButton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.welcome {
+  max-width: 460px;
+  margin: 64px auto;
+  text-align: center;
+  display: grid;
+  gap: var(--space-s8);
+  justify-items: center;
+}
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s8);
+  justify-content: center;
+  margin-top: var(--space-s8);
+}
+.welcomeActions .error {
+  flex-basis: 100%;
+}

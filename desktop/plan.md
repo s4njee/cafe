@@ -8,14 +8,17 @@ It follows the conventions of the main [plan.md](../plan.md):
 
 - **Priority:** P0 is needed for the first release, P1 should follow soon after, and P2 is nice to have.
 - **Size:** S is under a day, M is a few days, and L is a week or more.
-- **Status:** December 2026, nothing built yet.
+- **Status:** December 2026. D0 is done ([ADR 0005](../docs/adr/0005-desktop-toolkit.md)); D1 is under way in
+  `desktop/core` and `desktop/app` (see [README](README.md)).
 
 ---
 
 ## 1. Goals
 
-1. **Small.** A download of about 10 MB or less on each platform, a quick cold start, and low
-   memory at rest. This is the main goal and decides the toolkit.
+1. **Small.** A hard budget of **20 MB** for the binary and every installer bundle on each
+   platform (`desktop/tools/size-check.sh`, `make desktop-size`), a quick cold start, and low
+   memory at rest. This is the main goal and decided the toolkit. First D1 build: 7.7 MB binary,
+   5.0 MB `.deb` and `.rpm`.
 2. **Local first.** Opening `book.epub` or `comic.cbr` (by double-click, drag and drop, or
    `monterrey path/to/file`) just works, with no server and no sign-in. A folder can be added as a
    local library.
@@ -164,30 +167,37 @@ The comic lesson carries over: Tauri should only ever receive screen-sized pages
 ## 3. Architecture (Tauri)
 
 ```text
-┌──────────────── webview (web/ front-end, desktop entry) ────────────────┐
+┌──────────────── webview: web/ (embedded), same app as the browser ──────┐
 │  Library · Book detail · EpubReader (ts-toolkit) · ComicReader ·         │
 │  ReadingSettingsPanel · Notes · Search · Paper/coffee tokens             │
-│        │ platform adapter: local (Tauri commands) or server (HTTP)       │
-└────────┼─────────────────────────────────────────────────────────────────┘
-         │ invoke() commands            monterrey:// custom protocol
-┌────────┴──────────────────── Rust core (src-tauri) ──────────────────────┐
-│  library: folders, scan + watch, SQLite index (rusqlite)                 │
-│  epub:    OPF/nav → Readium Web Publication Manifest + positions          │
-│  comics:  CBZ (zip), CBR (unrar), CB7 (sevenz-rust), page downscaling    │
-│  server:  discovery (mdns-sd), device sign-in, API client (reqwest),     │
-│           downloads, sync journal (offline queue, last write wins)       │
-│  secrets: device token in the OS keychain (keyring)                       │
+│  platform.ts: Open… / Add folder / drop; no accounts on the desktop      │
+└────────┬─────────────────────────────────────────────────────────────────┘
+         │ fetch('/api/…') and book resources, over monterrey://localhost
+┌────────┴──────────── desktop/app (Tauri shell, ~150 lines) ──────────────┐
+│  protocol: embedded web/dist · /api → core · native Open/folder dialogs  │
+│  window, drag and drop, command-line files                                │
+├──────────────────────── desktop/core (Rust) ──────────────────────────────┤
+│  api:     the server's /api shapes (books, home, progress, highlights,    │
+│           settings, pages, search, pub/manifest) + /api/local/*           │
+│  store:   library.json + state.json; ids from the server's fingerprint    │
+│  epub:    OPF/nav/NCX → Readium Web Publication Manifest + positions      │
+│  comics:  CBZ (zip), CBR (unrar), ComicInfo, page downscaling (image)     │
+│  later:   server client, discovery, keychain (D2); CB7 (P1)               │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **One front-end.** `web/` gains a second entry (`desktop.html`) and a small platform adapter.
-  Calls that today go to `/api/...` with a cookie go either to the server (device token, like the
-  apps) or to local Tauri commands. The reader components, tokens, reading defaults and tests are
-  shared, so a fix lands in both.
-- **Books are served over `monterrey://`.** Resources come through a custom protocol, not a
-  localhost port: `monterrey://local/<id>/manifest.json`, chapter files, images, comic pages. This
-  is what ts-toolkit and the comic reader already consume from the server, with byte ranges for
-  large files.
+- **One front-end, one API.** The desktop shell serves the same `web/` build, and the core answers
+  the same `/api/...` requests the Go server does, with the same response shapes. So the library,
+  book detail and both readers run unchanged; the only desktop branches are in
+  `web/src/platform.ts` and `components/DesktopActions.tsx` (Open…, Add folder, no sign-in).
+  A fix to a reader lands in both.
+- **Everything over `monterrey://localhost`.** The app, the API and book resources share one
+  origin through a custom protocol, not a localhost port, so nothing else on the machine can
+  reach the library.
+- **Local state in two JSON files** (`library.json`, `state.json` in the app data folder),
+  rewritten atomically on change. A library of thousands of books may want SQLite later; the
+  store is one module, so that swap stays contained. Book ids are the server's content
+  fingerprint (size + first and last 64 KiB), so a moved file keeps its place and highlights.
 - **EPUB to manifest in Rust.** A small converter (container.xml → OPF → nav/NCX →
   Readium Web Publication Manifest) plus the positions list. Readium's rule (and Adobe RMSDK's) is
   one position per 1,024 bytes of each chapter's **compressed** size inside the zip (the archive
@@ -255,46 +265,60 @@ As the developer, I want to measure both toolkits before committing.
 
 **SD1.1.1 — Open a file (P0, S)**
 As a reader, I want to open a book from my files and start reading.
-- [ ] Open from the File menu, by dropping a file on the window, from the command line
-  (`monterrey book.epub`), or by double-clicking a file associated with the app.
-- [ ] `.epub`, `.cbz`, `.cbr` and (P1) `.cb7` are accepted. Anything else gets a clear message,
-  not a blank window.
-- [ ] A recently opened file reopens at the same position.
+- [x] From the command line (`monterrey book.epub`) and the library's **Open…** button (native
+  dialog). Dropping files on the window and double-clicking an associated file (the `.deb`/`.rpm`
+  register EPUB, CBZ and CBR) are wired up but **not yet tried by hand**. A native File menu is D3.
+- [x] `.epub`, `.cbz` and `.cbr` are accepted; anything else gets a message, not a blank window.
+  `.cb7` is still to do (P1).
+- [x] A recently opened file reopens at the same position (checked: page 10 of Middlemarch
+  survives a restart).
+- [ ] A second `monterrey book.epub` while the app is open should open the book in the running
+  window (single instance), not a second app.
 
 **SD1.1.2 — Local library (P0, M)**
-- [ ] Add one or more folders. They are scanned (EPUB and comic archives, nested folders) and
-  watched for changes, as on the server.
-- [ ] The Library screen is the web Library: covers, the cover-size slider, shelves (Reading, Want
-  to read, Finished), sort and search. Positions and statuses for local books are stored locally.
-- [ ] A file that moves inside a watched folder keeps its identity and reading state (the same
-  fingerprint as the server).
+- [x] Add one or more folders (**Add folder**). They are scanned for EPUB, CBZ and CBR, nested
+  folders included; a rescan skips unchanged files (55 books: first scan 4.9 s warm, rescan 36 ms).
+- [ ] Folders are **watched** for changes. Today they're rescanned on demand only
+  (`POST /api/local/rescan`, no button yet).
+- [x] The Library screen is the web Library: covers, the cover-size slider, shelves, sort and
+  search. Positions and statuses are stored locally (`state.json`).
+- [x] A moved file keeps its identity and reading state: book ids are the server's fingerprint.
+- [ ] Remove a folder from the library (the API exists: `DELETE /api/local/folders?path=`; no UI).
 
 ### ED1.2 EPUB
 
 **SD1.2.1 — Readium-compatible manifest in Rust (P0, M)**
-- [ ] The converter produces a manifest (metadata, reading order, resources, contents with
-  `#fragment` progressions) and a positions list for every book in `tools/sample-library`.
-- [ ] A test compares them with the server's `/pub/manifest.json` and positions: identical reading
-  order and position counts. Contents entries are placed at the same positions (server extraction
-  version 2).
+- [x] The converter produces a manifest (metadata, reading order, resources, contents with
+  `#fragment` progressions) and a positions list for every book in `tools/sample-library`
+  (`cargo test -p monterrey-core`).
+- [x] Compared with the server on all 19 EPUBs in the owner's library: identical page counts, word
+  counts, contents (titles, levels, start positions, pages), authors, series and identifiers.
+  The one difference is blank lines in one description. Rules learned: duplicate spine items
+  stay; creators are authors unless their roles are only translator, editor, illustrator and the
+  like; whitespace collapses once per title, keeping no-break spaces.
+- [ ] Make that comparison an automated test in CI (it needs a running server).
 
 **SD1.2.2 — Reading (P0, S)**
-- [ ] `EpubReader` runs unchanged against `monterrey://`. Pagination, the settings sidebar, line
-  length, the near-black Night theme, keeping your place, search, highlights and notes all work as
-  on the web.
+- [x] `EpubReader` runs unchanged against `monterrey://`: pagination, the near-black Night theme,
+  line length and keeping your place were checked in the app. The page is now centred when
+  Readium narrows it for line length (a `web/` fix that also applies in browsers).
+- [ ] Check search, highlights, notes and the settings sidebar by hand in the app (the API is
+  implemented and unit-tested, the UI not yet tried there).
 - [ ] MathML, SVG, right-to-left and vertical text render as in the system browser engine.
 
 ### ED1.3 Comics
 
 **SD1.3.1 — CBZ, CBR and CB7 (P0, M)**
-- [ ] Pages are listed in natural order (2 before 10), ignoring `__MACOSX` and other junk, and read
-  on demand from the archive (solid RAR5 included).
-- [ ] Pages bigger than about twice the window are downscaled in Rust before display. The original
-  is used when zoomed in.
-- [ ] `ComicReader` works unchanged: single page, two-page spread, vertical strip, direction from
-  ComicInfo, and pinch or Ctrl+scroll zoom.
+- [x] Pages are listed in natural order (2 before 10), ignoring `__MACOSX` and other junk, and read
+  on demand from the archive. A CBR is extracted once, in page order, to the cache folder.
+- [x] Pages are downscaled in Rust to the width the reader asks for (`?w=`, rounded up to 160 px
+  steps, cached as JPEG). Pages the `image` crate can't decode (AVIF) are served as they are.
+- [x] `ComicReader` works unchanged (Akira 01.cbr: single page and turning checked). A CBR's page
+  sizes are unknown until extracted, so two-page spreads can't spot wide pages there yet.
+- [ ] CB7 (`sevenz-rust`, P1).
 - [ ] Licensing: `unrar` uses the UnRAR source, which allows extracting but not creating RAR files.
   That's fine for a reader. The package metadata states it, and distro packaging notes it.
+- [ ] Clear the comic cache (`rar/`, `pages/` in the cache folder) when it grows past a limit.
 
 ## D2 — Server
 
@@ -340,7 +364,8 @@ As a reader, I want to open a book from my files and start reading.
 
 **SD4.1 — Linux (P0, M)**
 - [ ] An AUR `PKGBUILD` (depends on `webkit2gtk-4.1`), `.deb`, `.rpm` and a Flatpak (GNOME
-  runtime). Package size of about 10 MB or less.
+  runtime). Every package within the 20 MB budget (`make desktop-size`). `.deb` and `.rpm` are
+  built (`make desktop-bundle`, 5.0 MB each) but not yet installed and tried.
 - [ ] AppImage is not offered, because it would bundle WebKitGTK (70+ MB).
 
 **SD4.2 — Windows and macOS (P1, M)**

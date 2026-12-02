@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { api, ApiError, bookPath, type BookDetail, type User } from './api'
 import { AdminPage } from './pages/AdminPage'
 import { AuthPage } from './pages/AuthPage'
+import { DesktopActions, DesktopWelcome } from './components/DesktopActions'
 import { BookDetailPage } from './pages/BookDetailPage'
 import { LibraryPage } from './pages/LibraryPage'
 import styles from './pages/pages.module.css'
+import { desktop } from './platform'
 import { applyTheme, loadTheme, type ThemeChoice } from './theme'
 
 const BookReader = lazy(() => import('./reader/BookReader'))
@@ -134,17 +136,23 @@ export default function App() {
   const route = /^\/(books|read)\/([a-zA-Z0-9_-]+)$/.exec(path)
   if (route) return <BookRoute key={path} id={route[2]} read={route[1] === 'read'} user={user} theme={theme} setTheme={setTheme} />
 
+  const themeButton = <button className={styles.circleButton} type="button" title={`Theme: ${theme}`}
+    aria-label="Switch theme"
+    onClick={() => setTheme(theme === 'system' ? 'paper-night' : theme === 'paper-night' ? 'paper' : 'system')}>
+    {theme === 'system' ? '◐' : theme === 'paper' ? '☀' : '☾'}
+  </button>
+  // Monterrey Desktop has no accounts: its library is the folders on this computer.
+  if (desktop) return <main className={styles.page}>
+    <LibraryPage key="desktop" headerActions={<><DesktopActions />{themeButton}</>} emptyLibrary={<DesktopWelcome />} />
+  </main>
+
   const onAdmin = path === '/admin' || path.startsWith('/admin/')
   const actions = <>
     <a href="/admin" className={`t-tab ${styles.navLink} ${styles.accountLink}`}
       aria-current={onAdmin ? 'page' : undefined}
       onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate('/admin') } }}
     >{user.isAdmin ? 'Admin' : 'Account'}</a>
-    <button className={styles.circleButton} type="button" title={`Theme: ${theme}`}
-      aria-label="Switch theme"
-      onClick={() => setTheme(theme === 'system' ? 'paper-night' : theme === 'paper-night' ? 'paper' : 'system')}>
-      {theme === 'system' ? '◐' : theme === 'paper' ? '☀' : '☾'}
-    </button>
+    {themeButton}
     <button className={`${styles.avatar} t-avatar`} type="button" disabled={signingOut}
       title={`Signed in as ${user.username}. Click to sign out.`}
       aria-label="Sign out" onClick={() => { void signOut() }}>
