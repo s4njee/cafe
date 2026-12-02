@@ -7,7 +7,7 @@ const tabs = { all: 'All books', reading: 'Reading', want: 'Want to read', finis
 const sorts = { recent: 'Recent', title: 'Title', author: 'Author', progress: 'Progress' }
 type Tab = keyof typeof tabs
 type Sort = keyof typeof sorts
-type Filters = { tab: Tab; sort: Sort; query: string; collection: string }
+type Filters = { tab: Tab; sort: Sort; query: string; collection: string; source: string }
 
 function readFilters(): Filters {
   const query = new URLSearchParams(location.search)
@@ -18,6 +18,7 @@ function readFilters(): Filters {
     sort: Object.hasOwn(sorts, sort) ? sort as Sort : 'recent',
     query: query.get('q') ?? '',
     collection: tab === 'collections' ? query.get('collection') ?? '' : '',
+    source: query.get('source') ?? '',
   }
 }
 
@@ -27,6 +28,7 @@ function writeFilters(filters: Filters) {
   if (filters.sort !== 'recent') query.set('sort', filters.sort)
   if (filters.query) query.set('q', filters.query)
   if (filters.tab === 'collections' && filters.collection) query.set('collection', filters.collection)
+  if (filters.source) query.set('source', filters.source)
   const href = query.size ? `/?${query}` : '/'
   history.replaceState(history.state, '', href)
   try { sessionStorage.setItem('monterrey.shelf', href) } catch { /* storage may be blocked */ }
@@ -37,6 +39,7 @@ function shelfPath(filters: Filters) {
   if (filters.tab !== 'all' && filters.tab !== 'collections') query.set('status', filters.tab satisfies ShelfStatus)
   if (filters.tab === 'collections' && filters.collection) query.set('collection', filters.collection)
   if (filters.query.trim()) query.set('q', filters.query.trim())
+  if (filters.source) query.set('source', filters.source)
   return `/api/books?${query}`
 }
 
@@ -68,9 +71,21 @@ function BookIcon({ size }: { size: number }) {
   </svg>
 }
 
-/** `emptyLibrary` replaces the shelves when there are no books at all (Monterrey Desktop's welcome). */
-export function LibraryPage({ headerActions, emptyLibrary }: { headerActions: ReactNode; emptyLibrary?: ReactNode }) {
-  const [filters, setFilters] = useState(readFilters)
+export type Source = { value: string; label: string }
+
+/**
+ * `emptyLibrary` replaces the shelves when there are no books at all (Monterrey Desktop's welcome).
+ * `sources` adds a filter by where books are (Monterrey Desktop signed in to a server).
+ */
+export function LibraryPage({ headerActions, emptyLibrary, sources }: {
+  headerActions: ReactNode
+  emptyLibrary?: ReactNode
+  sources?: Source[]
+}) {
+  const [filters, setFilters] = useState(() => {
+    const read = readFilters()
+    return sources?.some((s) => s.value === read.source) ? read : { ...read, source: '' }
+  })
   const [coverWidth, setCoverWidth] = useCoverWidth()
   const [search, setSearch] = useState(() => Boolean(readFilters().query))
   const [home, setHome] = useState<Home>()
@@ -226,6 +241,10 @@ export function LibraryPage({ headerActions, emptyLibrary }: { headerActions: Re
             onChange={(e) => setCoverWidth(Number(e.target.value))} />
           <BookIcon size={20} />
         </label>
+        {!collectionIndex && sources && sources.length > 1 && <select className={styles.shelfSort}
+          aria-label="Show books from" value={filters.source} onChange={(e) => update({ source: e.target.value })}>
+          {sources.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>}
         {!collectionIndex && <select className={styles.shelfSort} aria-label="Sort shelf" value={filters.sort}
           onChange={(e) => update({ sort: e.target.value as Sort })}>
           {(Object.keys(sorts) as Sort[]).map((sort) => <option key={sort} value={sort}>{sorts[sort]}</option>)}

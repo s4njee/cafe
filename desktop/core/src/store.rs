@@ -35,6 +35,9 @@ pub struct Progress {
     pub locator: Value,
     pub total_progression: f64,
     pub progress_updated_at: i64,
+    /// Where it was read, for positions synced from another device ("iPad").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_name: String,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -116,14 +119,62 @@ impl Store {
         &self.cache_dir
     }
 
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     pub fn cover_path(&self, id: &str, size: &str) -> PathBuf {
         self.data_dir.join("covers").join(format!("{id}-{size}.jpg"))
     }
 
     // --- library ------------------------------------------------------------
 
+    /// A book by its local id, or by the server id it's linked to.
     pub fn book(&self, id: &str) -> Option<Book> {
-        self.library.lock().ok()?.books.get(id).cloned()
+        let lib = self.library.lock().ok()?;
+        lib.books.get(id).or_else(|| lib.books.values().find(|b| b.server_id.as_deref() == Some(id))).cloned()
+    }
+
+    /// Links a local book to its server id, and moves reading state saved under
+    /// the local id to the server id (the newer value of each part wins).
+    pub fn link_server_id(&self, local_id: &str, server_id: &str) {
+        if let Ok(mut lib) = self.library.lock()
+            && let Some(b) = lib.books.get_mut(local_id)
+        {
+            b.server_id = Some(server_id.to_string());
+            let _ = write_json(&self.data_dir.join("library.json"), &*lib);
+        }
+        if local_id == server_id {
+            return;
+        }
+        self.update_state(|s| {
+            let Some(old) = s.books.remove(local_id) else { return };
+            let st = s.books.entry(server_id.to_string()).or_default();
+            if old.status_updated_at > st.status_updated_at {
+                st.status = old.status;
+                st.status_updated_at = old.status_updated_at;
+            }
+            if old.last_opened_at > st.last_opened_at {
+                st.last_opened_at = old.last_opened_at;
+            }
+            if let Some(p) = old.progress
+                && st.progress.as_ref().is_none_or(|q| p.progress_updated_at > q.progress_updated_at)
+            {
+                st.progress = Some(p);
+            }
+            for (id, mut h) in old.highlights {
+                if st.highlights.get(&id).is_none_or(|x| h.updated_at > x.updated_at) {
+                    h.book_id = server_id.to_string();
+                    st.highlights.insert(id, h);
+                }
+            }
+            for members in s.collections.values_mut() {
+                if let Some(at) = members.remove(local_id) {
+                    let e = members.entry(server_id.to_string()).or_insert(at);
+                    *e = (*e).max(at);
+                }
+            }
+        })
     }
 
     pub fn books(&self) -> Vec<Book> {
@@ -199,6 +250,9 @@ impl Store {
             spine: Vec::new(),
             toc: Vec::new(),
             pages: Vec::new(),
+            remote: false,
+            server_id: None,
+            local_id: String::new(),
         };
         let cover = match kind {
             Kind::Epub => {
@@ -270,6 +324,15 @@ impl Store {
             let _ = write_json(&self.data_dir.join("library.json"), &*lib);
         }
         Ok(self.scan_folder(&folder))
+    }
+
+    /// Forgets one book (its reading state is kept). Used for removed downloads.
+    pub fn remove_book(&self, id: &str) {
+        if let Ok(mut lib) = self.library.lock()
+            && lib.books.remove(id).is_some()
+        {
+            let _ = write_json(&self.data_dir.join("library.json"), &*lib);
+        }
     }
 
     /// Stops showing a folder's books (their reading state is kept).
@@ -346,8 +409,8 @@ impl Store {
                 st.status = status.to_string();
                 st.status_updated_at = at;
             }
-            if opened {
-                st.last_opened_at = Some(now);
+            if opened && st.last_opened_at.is_none_or(|t| at >= t) {
+                st.last_opened_at = Some(at);
             }
             st.clone()
         })
@@ -361,6 +424,44 @@ impl Store {
                 st.progress = Some(progress);
             }
             st.progress.clone().unwrap_or_default()
+        })
+    }
+
+    /// Every book's state, for the first sync after signing in.
+    pub fn states(&self) -> BTreeMap<String, BookState> {
+        self.state.lock().map(|s| s.books.clone()).unwrap_or_default()
+    }
+
+    /// Applies a book snapshot from the server's sync feed (kind "book": position,
+    /// shelf and last opened, each with its own clock). Newer values win.
+    /// Returns whether anything changed.
+    pub fn apply_remote_book(&self, id: &str, v: &Value) -> bool {
+        let clock = |k: &str| v[k].as_i64().unwrap_or(0);
+        self.update_state(|s| {
+            let st = s.books.entry(id.to_string()).or_default();
+            let mut changed = false;
+            let at = clock("progressUpdatedAt");
+            if v["locator"].is_object() && at > st.progress.as_ref().map_or(0, |p| p.progress_updated_at) {
+                st.progress = Some(Progress {
+                    locator: v["locator"].clone(),
+                    total_progression: v["totalProgression"].as_f64().unwrap_or(0.0),
+                    progress_updated_at: at,
+                    device_name: v["deviceName"].as_str().unwrap_or("").to_string(),
+                });
+                changed = true;
+            }
+            let at = clock("statusUpdatedAt");
+            if at > st.status_updated_at {
+                st.status = v["status"].as_str().unwrap_or("").to_string();
+                st.status_updated_at = at;
+                changed = true;
+            }
+            let at = clock("openedUpdatedAt");
+            if at > 0 && st.last_opened_at.is_none_or(|t| at > t) {
+                st.last_opened_at = Some(at);
+                changed = true;
+            }
+            changed
         })
     }
 
@@ -421,6 +522,10 @@ impl Store {
     pub fn set_collection(&self, book: &str, name: &str, deleted: bool, updated_at: i64) {
         self.update_state(|s| {
             let c = s.collections.entry(name.to_string()).or_default();
+            // A change from the server older than ours loses (last write wins).
+            if c.get(book).is_some_and(|at| *at > updated_at) {
+                return;
+            }
             if deleted {
                 c.remove(book);
             } else {
@@ -545,6 +650,33 @@ pub(crate) fn author_sort(book: &Book) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linking_moves_state_to_the_server_id() {
+        let dir = std::env::temp_dir().join(format!("monterrey-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::open(dir.join("data"), dir.join("cache"));
+        let p = |at: i64| Progress {
+            locator: serde_json::json!({"href": "a"}),
+            total_progression: 0.1,
+            progress_updated_at: at,
+            device_name: String::new(),
+        };
+        store.set_progress("local", p(10));
+        store.set_status("local", Some("reading"), true, 10);
+        store.put_highlight("local", "h1", 10, serde_json::json!({"note": "here"}));
+        store.set_collection("local", "Shelf", false, 10);
+        store.set_progress("server", p(20));
+        store.put_highlight("server", "h1", 5, serde_json::json!({"note": "older"}));
+        store.link_server_id("local", "server");
+        let st = store.state("server");
+        assert_eq!(st.progress.unwrap().progress_updated_at, 20, "the newer position stays");
+        assert_eq!((st.status.as_str(), st.last_opened_at), ("reading", Some(10)));
+        assert_eq!(st.highlights["h1"].value["note"], "here");
+        assert!(store.state("local").progress.is_none());
+        assert!(store.collections()["Shelf"].contains_key("server"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn series_from_name() {

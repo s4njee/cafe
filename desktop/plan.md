@@ -8,8 +8,9 @@ It follows the conventions of the main [plan.md](../plan.md):
 
 - **Priority:** P0 is needed for the first release, P1 should follow soon after, and P2 is nice to have.
 - **Size:** S is under a day, M is a few days, and L is a week or more.
-- **Status:** December 2026. D0 is done ([ADR 0005](../docs/adr/0005-desktop-toolkit.md)); D1 is under way in
-  `desktop/core` and `desktop/app` (see [README](README.md)).
+- **Status:** December 2026. D0 is done ([ADR 0005](../docs/adr/0005-desktop-toolkit.md)). D1 (local reader)
+  and D2 (server) are built in `desktop/core` and `desktop/app` (see [README](README.md)), with the
+  open items below.
 
 ---
 
@@ -179,10 +180,12 @@ The comic lesson carries over: Tauri should only ever receive screen-sized pages
 ├──────────────────────── desktop/core (Rust) ──────────────────────────────┤
 │  api:     the server's /api shapes (books, home, progress, highlights,    │
 │           settings, pages, search, pub/manifest) + /api/local/*           │
-│  store:   library.json + state.json; ids from the server's fingerprint    │
+│  store:   library.json + state.json; local ids from the file fingerprint  │
 │  epub:    OPF/nav/NCX → Readium Web Publication Manifest + positions      │
 │  comics:  CBZ (zip), CBR (unrar), ComicInfo, page downscaling (image)     │
-│  later:   server client, discovery, keychain (D2); CB7 (P1)               │
+│  server:  sign-in, server books (proxied or downloaded), sync queue,      │
+│           mDNS discovery (D2); token in the OS keychain via the shell     │
+│  later:   CB7 (P1)                                                        │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -196,8 +199,16 @@ The comic lesson carries over: Tauri should only ever receive screen-sized pages
   reach the library.
 - **Local state in two JSON files** (`library.json`, `state.json` in the app data folder),
   rewritten atomically on change. A library of thousands of books may want SQLite later; the
-  store is one module, so that swap stays contained. Book ids are the server's content
-  fingerprint (size + first and last 64 KiB), so a moved file keeps its place and highlights.
+  store is one module, so that swap stays contained. A local book's id comes from its content
+  fingerprint (size + first and last 64 KiB, the same fingerprint the server stores), so a moved
+  file keeps its place and highlights. The server's own book ids are random, so a downloaded book
+  is linked to its server id and shown and synced under it.
+- **The server beside the local library (D2).** Signed in, the core lists the server's books with
+  the local ones and passes a server-only book's manifest, resources, comic pages and search on
+  to the server (the token never reaches the page). Reading state stays in `state.json`; changes
+  to books the server has are queued in `server.json` and sent when it's reachable, and the
+  server's change feed (`/api/sync`) is applied back. Every value carries its own clock and the
+  newer one wins, as in the apps. Books only on this computer are never sent.
 - **EPUB to manifest in Rust.** A small converter (container.xml → OPF → nav/NCX →
   Readium Web Publication Manifest) plus the positions list. Readium's rule (and Adobe RMSDK's) is
   one position per 1,024 bytes of each chapter's **compressed** size inside the zip (the archive
@@ -282,7 +293,8 @@ As a reader, I want to open a book from my files and start reading.
   (`POST /api/local/rescan`, no button yet).
 - [x] The Library screen is the web Library: covers, the cover-size slider, shelves, sort and
   search. Positions and statuses are stored locally (`state.json`).
-- [x] A moved file keeps its identity and reading state: book ids are the server's fingerprint.
+- [x] A moved file keeps its identity and reading state: local book ids come from the file's
+  content fingerprint.
 - [ ] Remove a folder from the library (the API exists: `DELETE /api/local/folders?path=`; no UI).
 
 ### ED1.2 EPUB
@@ -323,23 +335,46 @@ As a reader, I want to open a book from my files and start reading.
 ## D2 — Server
 
 **SD2.1 — Find and sign in (P0, S)**
-- [ ] Servers on the network appear by name (mDNS `_monterrey._tcp`, as on the iPad). An address
-  can also be typed.
-- [ ] Sign-in uses the device flow (`client: "device"`), like the apps. The token is kept in the
-  OS keychain (Secret Service on Linux, Keychain on macOS, Credential Manager on Windows), never in
-  a file.
+- [x] Servers on the network appear by name on the **Server** page (mDNS `_monterrey._tcp`, as
+  on the iPad, preferring an advertised public URL, then IPv4). An address can also be typed;
+  plain HTTP only for local addresses, as in the apps.
+- [x] Sign-in uses the device flow (`client: "device"`), so the computer appears in the server's
+  device list under its host name. The token is kept in the OS keychain (Secret Service on
+  Linux, checked with KWallet; Keychain on macOS and Credential Manager on Windows are wired up but
+  not built yet), never in a file. Without a keychain the sign-in lasts one session and the page
+  says so. Signing out revokes the token on the server.
+- [x] A revoked token shows "sign in again" and keeps the queue until the same account signs in.
 
 **SD2.2 — Read and download (P0, M)**
-- [ ] The server's library appears beside local folders, with the same Library screen. EPUBs stream
-  through the server's manifest, comics through its page API.
-- [ ] Download for offline: the file, positions and details are cached. Cached details refresh when
-  the server's are newer (as the iPad app now does).
+- [x] The server's books appear in the same Library screen as the local ones, with a "Show books
+  from" filter (everywhere, this computer, the server). Server-only books read through the
+  server: EPUBs through its manifest and resources, comics through its page API (screen-sized
+  pages), covers cached for offline.
+- [x] **Download** on Book Detail saves the file to the data folder, checks it against the
+  server's fingerprint (ETag), and links it to the server's id, so its reading state keeps
+  syncing. If the same file is already in a library folder, that copy is linked instead.
+  **Remove download** deletes the file only.
+- [x] Book Detail for a server book is cached for offline viewing and refreshed when online.
+- [ ] A local copy of a server book in a library folder is listed twice until it's linked by
+  Download: the server's book JSON has no fingerprint to match on. Adding `fingerprint` to the
+  server's book summary would let the desktop link them on sign-in.
+- [ ] Download progress (a big comic downloads with only "Downloading…" showing).
 
 **SD2.3 — Sync (P0, M)**
-- [ ] Positions, statuses, highlights, notes and reading settings (format v2: only chosen values)
-  sync with the same rules as the apps: an offline queue, last write wins, and the "continue where
-  you left off on <device>" prompt.
-- [ ] A position saved on the iPad opens on the same sentence on the desktop, and back again.
+- [x] Positions, statuses, last opened, highlights and notes, collections and reading settings
+  (format v2) sync with the apps' rules: an offline queue (`server.json`), positions sent at most
+  every 10 s per book, the newer write wins, refused changes retried with back-off, and the feed
+  polled every 30 s while the app is open. Reading-speed samples go along with the next sync.
+- [x] After signing in, this computer's earlier reading of books the server has is sent, and the
+  newer side wins.
+- [x] "Continue where you left off on <device>": a newer position from another device carries
+  its device name, and the web reader's existing prompt offers it.
+- [x] Checked against a real server (`core/tests/server_sync.rs`): sign-in, reading through the
+  server, both directions of sync with a second device, settings, download and linking, and
+  sign-out revoking the token. Offline queueing and catching up were checked in the app by
+  stopping and restarting the server.
+- [ ] A position saved on the iPad opens on the same sentence on the desktop, and back again
+  (needs the iPad; the Locators are the server's, so it should).
 
 ## D3 — Desktop polish
 

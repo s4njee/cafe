@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import { onOpened, pickFiles, pickFolder, type Opened } from '../platform'
+import type { BookDetail } from '../api'
+import {
+  downloadBook, libraryChanged, onOpened, pickFiles, pickFolder, removeDownload, type Opened, type ServerStatus,
+} from '../platform'
 import styles from '../pages/pages.module.css'
 
 function navigate(path: string) {
@@ -54,5 +57,56 @@ export function DesktopWelcome() {
     <p className="t-card-title">Your library is empty</p>
     <p className={`t-body ${styles.secondary}`}>Open an EPUB, CBZ or CBR file, or add a folder of books. You can also drop files on this window.</p>
     <div className={styles.welcomeActions}><DesktopActions large /></div>
+    <a href="/server" className={styles.linkButton} onClick={(e) => { e.preventDefault(); navigate('/server') }}>
+      Or connect to a Monterrey server
+    </a>
   </div>
+}
+
+/** The header link to the Server page. */
+export function ServerLink({ status }: { status?: ServerStatus }) {
+  const label = status?.state === 'expired' ? 'Server · sign in' : 'Server'
+  const title = status?.account
+    ? `${status.account.name} (${status.account.label}), ${status.state}`
+    : 'Connect to a Monterrey server'
+  return <a href="/server" className={`t-tab ${styles.navLink} ${styles.accountLink}`} title={title}
+    onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate('/server') } }}>
+    {label}
+  </a>
+}
+
+/** Book detail: download a server book for offline reading, or remove the download. */
+export function DesktopBookActions({ book, onChange }: { book: BookDetail; onChange: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const where = book.desktop
+  if (!where?.server) return null
+
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true)
+    setError('')
+    try {
+      await action()
+      libraryChanged()
+      onChange()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!where.local) return <>
+    <button type="button" className={styles.secondaryButton} disabled={busy}
+      onClick={() => { void run(() => downloadBook(book.id)) }}>{busy ? 'Downloading…' : 'Download'}</button>
+    <p className={`t-caption ${styles.tertiary} ${styles.serverNote}`}>
+      {error || `On ${where.serverName}. Download it to read without the server.`}
+    </p>
+  </>
+  if (!where.downloaded) return null
+  return <>
+    <button type="button" className={styles.secondaryButton} disabled={busy}
+      onClick={() => { void run(() => removeDownload(book.id)) }}>Remove download</button>
+    {error && <p className={`${styles.error} ${styles.serverNote}`} role="alert">{error}</p>}
+  </>
 }

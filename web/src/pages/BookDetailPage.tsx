@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, bookPath, readerHref, type BookDetail, type BookState, type CollectionSummary, type ShelfStatus } from '../api'
 import { BookArt } from '../components/BookArt'
 import { ContentsList } from '../components/ContentsList'
@@ -16,7 +16,8 @@ function remaining(minutes: number) {
   return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`
 }
 
-export function BookDetailPage({ book: original, back }: { book: BookDetail; back: string }) {
+/** `actions` adds buttons beside Read (Monterrey Desktop: Download). */
+export function BookDetailPage({ book: original, back, actions }: { book: BookDetail; back: string; actions?: ReactNode }) {
   const [book, setBook] = useState(original)
   const [expanded, setExpanded] = useState(false)
   const [clipped, setClipped] = useState(false)
@@ -125,6 +126,7 @@ export function BookDetailPage({ book: original, back }: { book: BookDetail; bac
           <a className={styles.primary} href={readerHref(book.id, { restart: isFinished })}>{readingLabel}</a>
           {book.format === 'epub' && <a className={styles.secondaryButton}
             href={readerHref(book.id, { notes: true })}>Notes</a>}
+          {actions}
         </div>
         {error && <p className={styles.error} role="alert">{error}</p>}
         {notice && <p className={`t-body ${styles.secondary}`} role="status">{notice}</p>}

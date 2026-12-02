@@ -6,16 +6,22 @@
 //!
 //! Files given on the command line or dropped on the window are added to the
 //! library and opened; folders become library folders.
+//!
+//! A Monterrey server can be signed in to from the Server page (D2); its device
+//! token is kept in the OS keychain (`keychain.rs`) and synced in the background.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod keychain;
+
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use monterrey_core::{Core, Request, Response, Store};
 use serde_json::{Value, json};
 use tauri::http;
-use tauri::{AppHandle, DragDropEvent, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 /// Tells the web app it's running in the desktop shell (see web/src/platform.ts).
@@ -34,8 +40,15 @@ fn main() {
         .setup(move |app| {
             let data = app.path().app_data_dir()?;
             let cache = app.path().app_cache_dir()?;
-            let core = Arc::new(Core::new(Store::open(data, cache)));
+            let core = Arc::new(Core::with_secrets(Store::open(data, cache), Box::new(keychain::Keychain::open())));
             app.manage(core.clone());
+            let handle = app.handle().clone();
+            core.server.set_notify(Box::new(move || {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.eval("window.dispatchEvent(new Event('monterrey:library-changed'))");
+                }
+            }));
+            core.start_sync();
 
             let (ids, failed) = core.add_paths(&args);
             for (path, error) in &failed {
@@ -66,8 +79,27 @@ fn main() {
                 });
             }
         })
-        .run(tauri::generate_context!())
-        .expect("Monterrey couldn't start");
+        .build(tauri::generate_context!())
+        .expect("Monterrey couldn't start")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                flush(app);
+            }
+        });
+}
+
+/// Sends the last reading position before quitting, waiting at most two seconds.
+fn flush(app: &AppHandle) {
+    let core = app.state::<Arc<Core>>().inner().clone();
+    if core.server.client().is_none() {
+        return;
+    }
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = core.sync_now(true);
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(2));
 }
 
 /// The page's start-up script. Debug builds also run `$MONTERREY_DEV_SCRIPT`

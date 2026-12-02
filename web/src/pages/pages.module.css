@@ -551,3 +551,68 @@ button.avatar {
 .welcomeActions .error {
   flex-basis: 100%;
 }
+
+/* Server page and server books (desktop D2) */
+.serverPanel {
+  max-width: 560px;
+  padding-top: var(--space-s28);
+}
+.serverForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s16);
+}
+.serverForm h2,
+.serverForm p {
+  margin: 0;
+}
+.serverForm .primary {
+  align-self: flex-start;
+}
+.serverActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s8);
+}
+.serverActions p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.foundServers {
+  display: grid;
+  gap: var(--space-s8);
+}
+.foundServers ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-s6);
+}
+.foundServers button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-s16);
+  font: 500 15px var(--font-sans);
+  color: var(--color-ink);
+  text-align: left;
+  background: var(--color-fill-subtle);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.foundServers button span + span {
+  font: 400 13px var(--font-sans);
+  color: var(--color-text-secondary);
+}
+.foundServers button[aria-pressed='true'],
+.foundServers button:hover {
+  border-color: var(--color-accent);
+}
+.serverNote {
+  flex-basis: 100%;
+  margin: 0;
+}

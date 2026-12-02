@@ -122,4 +122,27 @@ pub struct Book {
     pub toc: Vec<TocEntry>,
     #[serde(default)]
     pub pages: Vec<PageInfo>,
+    /// On the signed-in server only: no file on this computer (D2).
+    #[serde(skip)]
+    pub remote: bool,
+    /// The server's id for this file (a download, or a local copy of a server
+    /// book). The server's ids are its own, not the fingerprint, so a linked
+    /// book is shown and synced under this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    /// The id this computer files it under (covers, library.json). Set when the
+    /// book is shown under its server id; otherwise the same as `id`.
+    #[serde(skip)]
+    pub local_id: String,
+}
+
+impl Book {
+    /// The book as the API shows it: under its server id when it has one.
+    pub fn presented(mut self) -> Self {
+        self.local_id = self.id.clone();
+        if let Some(server) = self.server_id.clone() {
+            self.id = server;
+        }
+        self
+    }
 }

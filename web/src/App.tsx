@@ -2,11 +2,12 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { api, ApiError, bookPath, type BookDetail, type User } from './api'
 import { AdminPage } from './pages/AdminPage'
 import { AuthPage } from './pages/AuthPage'
-import { DesktopActions, DesktopWelcome } from './components/DesktopActions'
+import { DesktopActions, DesktopBookActions, DesktopWelcome, ServerLink } from './components/DesktopActions'
 import { BookDetailPage } from './pages/BookDetailPage'
 import { LibraryPage } from './pages/LibraryPage'
+import { ServerPage } from './pages/ServerPage'
 import styles from './pages/pages.module.css'
-import { desktop } from './platform'
+import { desktop, useServerStatus } from './platform'
 import { applyTheme, loadTheme, type ThemeChoice } from './theme'
 
 const BookReader = lazy(() => import('./reader/BookReader'))
@@ -54,7 +55,11 @@ function BookRoute({ id, read, user, theme, setTheme }: {
     ? <Suspense fallback={<p className={styles.shelfStatus} role="status">Opening book…</p>}>
         <BookReader book={book} user={user} theme={theme} setTheme={setTheme} />
       </Suspense>
-    : <main className={styles.page}><BookDetailPage book={book} back={back} /></main>
+    : <main className={styles.page}>
+        <BookDetailPage key={JSON.stringify(book.desktop)} book={book} back={back} actions={desktop
+          ? <DesktopBookActions book={book} onChange={() => setRevision((n) => n + 1)} />
+          : undefined} />
+      </main>
 }
 
 function libraryHref() {
@@ -74,6 +79,7 @@ export default function App() {
   const [retry, setRetry] = useState(0)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState('')
+  const [server, setServer] = useServerStatus()
 
   useEffect(() => applyTheme(theme), [theme])
   useEffect(() => {
@@ -141,10 +147,24 @@ export default function App() {
     onClick={() => setTheme(theme === 'system' ? 'paper-night' : theme === 'paper-night' ? 'paper' : 'system')}>
     {theme === 'system' ? '◐' : theme === 'paper' ? '☀' : '☾'}
   </button>
-  // Monterrey Desktop has no accounts: its library is the folders on this computer.
-  if (desktop) return <main className={styles.page}>
-    <LibraryPage key="desktop" headerActions={<><DesktopActions />{themeButton}</>} emptyLibrary={<DesktopWelcome />} />
-  </main>
+  // Monterrey Desktop has no accounts of its own: its library is the folders on this
+  // computer, plus a Monterrey server's books once signed in on the Server page.
+  if (desktop) {
+    if (path === '/server') return <main className={styles.page}>
+      <ServerPage back={libraryHref()} onChange={setServer} />
+    </main>
+    const account = server?.account
+    const sources = account ? [
+      { value: '', label: 'Everywhere' },
+      { value: 'computer', label: 'On this computer' },
+      { value: 'server', label: `On ${account.name}` },
+    ] : undefined
+    return <main className={styles.page}>
+      <LibraryPage key={account ? `desktop-${account.address}` : 'desktop'} sources={sources}
+        headerActions={<><DesktopActions /><ServerLink status={server} />{themeButton}</>}
+        emptyLibrary={<DesktopWelcome />} />
+    </main>
+  }
 
   const onAdmin = path === '/admin' || path.startsWith('/admin/')
   const actions = <>

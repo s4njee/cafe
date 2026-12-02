@@ -6,14 +6,14 @@ A small EPUB and comic (CBZ, CBR) reader for Linux, then macOS and Windows: the 
 for why it's Tauri.
 
 **Size budget: 20 MB** for the binary and every installer bundle (`make desktop-size`).
-The first D1 build is 7.7 MB (binary) and 5.0 MB (`.deb`, `.rpm`).
+With D2 (server sign-in and sync) the binary is 9.9 MB and the `.deb` and `.rpm` are 6.1 MB.
 
 ## Layout
 
 | Folder | What it is |
 |---|---|
-| `core/` | `monterrey-core`: the library (EPUB, CBZ, CBR), local state, and the local API |
-| `app/` | `monterrey-desktop`: the Tauri shell (window, `monterrey://` protocol, dialogs, drag and drop) |
+| `core/` | `monterrey-core`: the library (EPUB, CBZ, CBR), local state, the local API, and the server client and sync (`server.rs`, `remote.rs`, `discovery.rs`) |
+| `app/` | `monterrey-desktop`: the Tauri shell (window, `monterrey://` protocol, dialogs, drag and drop, the keychain) |
 | `tools/size-check.sh` | Fails if the binary or a bundle is over budget |
 | `spike/` | The D0 prototypes (Tauri and gpui), kept for reference |
 
@@ -31,9 +31,18 @@ Desktop-only endpoints are under `/api/local/`:
 | `POST /api/local/folders` `{path}` | Adds a folder and scans it |
 | `DELETE /api/local/folders?path=` | Removes a folder's books from the library (state is kept) |
 | `POST /api/local/rescan` | Rescans every folder |
+| `GET /api/local/server` | Server account, connection state, last sync, changes waiting |
+| `GET /api/local/server/discover` | Servers found on the network (mDNS) |
+| `POST /api/local/server/sign-in` `{address, name?, username, password}` | Signs in with the device flow; the token goes to the keychain |
+| `POST /api/local/server/sign-out` | Revokes the token and forgets the server's books (downloads stay) |
+| `POST /api/local/server/sync` | Syncs now |
+| `POST /api/local/server/downloads` `{id}` | Downloads a server book and links it to the server's id |
+| `DELETE /api/local/server/downloads/{id}` | Deletes a downloaded copy |
 
 Data lives in the app data folder (`~/.local/share/dev.monterrey.desktop/` on Linux):
-`library.json`, `state.json` and `covers/`. Extracted CBR pages and scaled comic pages are in the
+`library.json`, `state.json`, `covers/`, and for a server `server.json` (account without the
+token, the server's book list, the sync queue) and `downloads/`. The token is in the system
+keychain (Secret Service on Linux, so GNOME Keyring or KWallet). Extracted CBR pages and scaled comic pages are in the
 cache folder (`~/.cache/dev.monterrey.desktop/`).
 
 ## Build and run
@@ -68,4 +77,15 @@ at a scratch folder to keep your own library out of it:
 
 ```bash
 XDG_DATA_HOME=/tmp/m/data XDG_CACHE_HOME=/tmp/m/cache MONTERREY_DEV_SCRIPT=turn.js cargo run -p monterrey-desktop -- book.epub
+```
+
+### Checking sync against a server
+
+`core/tests/server_sync.rs` signs in to a real server as this computer and as a second device,
+and checks reading through the server, sync both ways, settings, downloads and sign-out. It's
+skipped unless a server is given; run one locally on the sample library with a test admin
+(`MONTERREY_ADMIN_USER`, `MONTERREY_ADMIN_PASSWORD`), then:
+
+```bash
+MONTERREY_TEST_SERVER=http://127.0.0.1:18080 MONTERREY_TEST_USER=… MONTERREY_TEST_PASSWORD=… cargo test -p monterrey-core --test server_sync
 ```

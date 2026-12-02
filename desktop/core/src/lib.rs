@@ -3,11 +3,15 @@
 
 pub mod api;
 pub mod comic;
+pub mod discovery;
 pub mod epub;
 pub mod images;
 pub mod model;
+pub mod remote;
+pub mod server;
 pub mod store;
 pub mod util;
 
 pub use api::{Core, Request, Response};
+pub use server::{MemorySecrets, Secrets};
 pub use store::Store;

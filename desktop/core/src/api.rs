@@ -14,6 +14,7 @@ use crate::comic::Comic;
 use crate::epub::Epub;
 use crate::images::{PAGE_WIDTH_STEP, resize_jpeg};
 use crate::model::{Book, Kind, TocEntry};
+use crate::server::{Change, MemorySecrets, Secrets, Server, remote_as_book};
 use crate::store::{BookState, Progress, Store, author_sort};
 use crate::util::{mime_for, now_ms, percent_decode, query_pairs, strip_markup};
 
@@ -48,22 +49,54 @@ impl Response {
     pub fn no_content() -> Self {
         Self { status: 204, mime: "text/plain".into(), body: Vec::new(), cache: None }
     }
-    fn cached(mut self, policy: &'static str) -> Self {
+    pub(crate) fn cached(mut self, policy: &'static str) -> Self {
         self.cache = Some(policy);
         self
+    }
+    pub(crate) fn no_store(self) -> Self {
+        self.cached("no-store")
     }
 }
 
 /// The library and everything opened from it.
 pub struct Core {
     pub store: Store,
+    pub server: Server,
     epubs: Mutex<HashMap<String, Arc<Epub>>>,
     comics: Mutex<HashMap<String, Arc<Comic>>>,
 }
 
 impl Core {
+    /// A core that keeps a server sign-in in memory only (tests and tools).
     pub fn new(store: Store) -> Self {
-        Self { store, epubs: Mutex::default(), comics: Mutex::default() }
+        Self::with_secrets(store, Box::new(MemorySecrets::default()))
+    }
+
+    /// `secrets` holds the server's device token (the OS keychain in the app).
+    pub fn with_secrets(store: Store, secrets: Box<dyn Secrets>) -> Self {
+        let server = Server::open(store.data_dir(), secrets);
+        Self { store, server, epubs: Mutex::default(), comics: Mutex::default() }
+    }
+
+    /// A book on this computer (under its server id when linked), else one on
+    /// the signed-in server.
+    pub fn book(&self, id: &str) -> Option<Book> {
+        self.store
+            .book(id)
+            .map(Book::presented)
+            .or_else(|| self.server.remote_book(id).map(|rb| remote_as_book(id, &rb)))
+    }
+
+    /// Local books, then the server's books that aren't on this computer.
+    pub fn all_books(&self) -> Vec<Book> {
+        let mut books: Vec<Book> = self.store.books().into_iter().map(Book::presented).collect();
+        let local: std::collections::HashSet<String> = books.iter().map(|b| b.id.clone()).collect();
+        for (id, rb) in self.server.remote_books() {
+            if !local.contains(&id) {
+                books.push(remote_as_book(&id, &rb));
+            }
+        }
+        books
     }
 
     fn epub(&self, book: &Book) -> Result<Arc<Epub>, String> {
@@ -122,8 +155,17 @@ impl Core {
                 self.with_book(id, |b| self.put_highlight(b, hid, body()))
             }
             ("PUT", ["api", "books", id, "collection"]) => self.with_book(id, |b| self.set_collection(b, body())),
-            ("GET", ["api", "books", id, "cover"]) => {
-                self.with_book(id, |b| self.cover(b, q.get("size").map_or("sm", String::as_str)))
+            ("GET", ["api", "books", id, "cover"]) => self.with_book(id, |b| {
+                let size = q.get("size").map_or("sm", String::as_str);
+                if b.remote && (size == "sm" || size == "md") {
+                    self.remote_cover(b, size)
+                } else {
+                    self.cover(b, size)
+                }
+            }),
+            // A book only on the server is read through the server.
+            ("GET", ["api", "books", id, "pages" | "search" | "pub", ..]) if self.is_remote(id) => {
+                self.proxy(req.path, req.query)
             }
             ("GET", ["api", "books", id, "pages"]) => self.with_book(id, |b| self.pages(b)),
             ("GET", ["api", "books", id, "pages", n]) => self.with_book(id, |b| self.page(b, n, q.get("w"))),
@@ -140,6 +182,13 @@ impl Core {
                 }
                 self.local_info()
             }
+            ("GET", ["api", "local", "server"]) => self.server_status(),
+            ("GET", ["api", "local", "server", "discover"]) => self.discover(),
+            ("POST", ["api", "local", "server", "sign-in"]) => self.sign_in(body()),
+            ("POST", ["api", "local", "server", "sign-out"]) => self.sign_out(),
+            ("POST", ["api", "local", "server", "sync"]) => self.sync_request(),
+            ("POST", ["api", "local", "server", "downloads"]) => self.download(body()),
+            ("DELETE", ["api", "local", "server", "downloads", id]) => self.remove_download(id),
             ("POST", ["api", "local", "rescan"]) => {
                 let reports: Vec<Value> =
                     self.store.folders().iter().map(|f| report_json(f, &self.store.scan_folder(f))).collect();
@@ -150,8 +199,12 @@ impl Core {
         }
     }
 
+    fn is_remote(&self, id: &str) -> bool {
+        self.store.book(id).is_none() && self.server.on_server(id)
+    }
+
     fn with_book(&self, id: &str, f: impl FnOnce(&Book) -> Response) -> Response {
-        match self.store.book(id) {
+        match self.book(id) {
             Some(b) => f(&b),
             None => Response::error(404, "book not found"),
         }
@@ -171,6 +224,7 @@ impl Core {
         };
         let updated_at = body["updatedAt"].as_i64().unwrap_or_else(now_ms);
         self.store.put_settings(settings.clone(), updated_at);
+        self.server.wake(false);
         self.get_settings()
     }
 
@@ -188,13 +242,16 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
+        if !samples.is_empty() {
+            self.server.add_speed_samples(json!({"samples": body["samples"]}));
+        }
         let (speed, n) = self.store.add_speed_samples(&samples);
         Response::json(&json!({"accepted": samples.len(), "wordsPerMinute": speed.round(), "samples": n}))
     }
 
     // --- library ----------------------------------------------------------------
 
-    fn summarize(&self, b: &Book, st: &BookState) -> Value {
+    pub(crate) fn summarize(&self, b: &Book, st: &BookState) -> Value {
         let progress = st.progress.as_ref();
         let mut state = json!({"totalProgression": progress.map_or(0.0, |p| p.total_progression)});
         if !st.status.is_empty() {
@@ -246,11 +303,20 @@ impl Core {
         let in_collection = collection.and_then(|c| self.store.collections().get(c.as_str()).cloned());
         let words: Vec<String> =
             q.get("q").map(|t| t.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
+        // Desktop: "computer" (files here, downloads included) or "server".
+        let source = q.get("source").map(String::as_str).unwrap_or("");
+        if !["", "computer", "server"].contains(&source) {
+            return Response::error(400, "source must be computer or server");
+        }
 
         let mut rows: Vec<(Book, BookState)> = self
-            .store
-            .books()
+            .all_books()
             .into_iter()
+            .filter(|b| match source {
+                "computer" => !b.remote,
+                "server" => b.remote || self.server.on_server(&b.id),
+                _ => true,
+            })
             .map(|b| {
                 let st = self.store.state(&b.id);
                 (b, st)
@@ -296,7 +362,7 @@ impl Core {
     }
 
     fn home(&self) -> Response {
-        let books = self.store.books();
+        let books = self.all_books();
         let mut counts = json!({"reading": 0, "want": 0, "finished": 0});
         let mut current: Option<(&Book, BookState)> = None;
         for b in &books {
@@ -333,15 +399,24 @@ impl Core {
     }
 
     fn detail(&self, b: &Book) -> Response {
+        if b.remote {
+            return self.remote_detail(b);
+        }
         let st = self.store.state(&b.id);
         let mut d = self.summarize(b, &st);
         let highlights = st.highlights.values().filter(|h| !h.value["deleted"].as_bool().unwrap_or(false)).count();
-        let library = b
-            .folder
-            .as_ref()
-            .and_then(|f| f.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Opened files".into());
+        let server = self.server.account().map(|a| a.name).unwrap_or_default();
+        let on_server = self.server.on_server(&b.id);
+        let downloaded = b.folder.as_deref() == Some(self.server.downloads_dir());
+        let library = if downloaded {
+            format!("Downloaded from {}", if server.is_empty() { "a server" } else { &server })
+        } else {
+            b.folder
+                .as_ref()
+                .and_then(|f| f.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Opened files".into())
+        };
         let extra = json!({
             "description": b.description, "language": b.language, "publisher": b.publisher,
             "identifiers": b.identifiers, "wordCount": b.word_count,
@@ -356,6 +431,7 @@ impl Core {
                 Kind::Epub => json!({"manifest": format!("/api/books/{}/pub/manifest.json", b.id)}),
                 _ => json!({"pages": format!("/api/books/{}/pages", b.id)}),
             },
+            "desktop": {"local": true, "server": on_server, "downloaded": downloaded, "serverName": server},
         });
         if let (Some(d), Some(extra)) = (d.as_object_mut(), extra.as_object()) {
             for (k, v) in extra {
@@ -374,7 +450,14 @@ impl Core {
             _ => return Response::error(400, "status must be reading, want, finished or empty"),
         };
         let opened = body["opened"].as_bool().unwrap_or(false);
-        let st = self.store.set_status(&b.id, status, opened, body["updatedAt"].as_i64().unwrap_or(0));
+        let at = body["updatedAt"].as_i64().filter(|t| *t > 0).unwrap_or_else(now_ms);
+        let st = self.store.set_status(&b.id, status, opened, at);
+        if let Some(status) = status.filter(|_| st.status_updated_at == at) {
+            self.server.enqueue(Change::new("status", &b.id, "", at, json!({"status": status})));
+        }
+        if opened && st.last_opened_at == Some(at) {
+            self.server.enqueue(Change::new("opened", &b.id, "", at, json!({"opened": true})));
+        }
         Response::json(&json!({
             "status": st.status, "statusUpdatedAt": st.status_updated_at,
             "lastOpenedAt": st.last_opened_at.map(|t| t / 1000), "openedUpdatedAt": st.last_opened_at.unwrap_or(0),
@@ -394,14 +477,26 @@ impl Core {
         {
             return Response::error(400, "a valid Locator and totalProgression between 0 and 1 are required");
         }
+        let at = body["updatedAt"].as_i64().filter(|t| *t > 0).unwrap_or_else(now_ms);
         let saved = self.store.set_progress(
             &b.id,
             Progress {
                 locator: body["locator"].clone(),
                 total_progression: total.unwrap_or(0.0),
-                progress_updated_at: body["updatedAt"].as_i64().unwrap_or_else(now_ms),
+                progress_updated_at: at,
+                device_name: String::new(),
             },
         );
+        // Queued only when this write won (an older position from the page loses).
+        if saved.device_name.is_empty() && saved.progress_updated_at == at {
+            self.server.enqueue(Change::new(
+                "progress",
+                &b.id,
+                "",
+                saved.progress_updated_at,
+                json!({"locator": saved.locator, "totalProgression": saved.total_progression}),
+            ));
+        }
         Response::json(&progress_json(Some(&saved)))
     }
 
@@ -429,7 +524,11 @@ impl Core {
             value["color"] = json!(color);
             value["note"] = json!(note);
         }
-        let item = self.store.put_highlight(&b.id, id, body["updatedAt"].as_i64().unwrap_or_else(now_ms), value);
+        let at = body["updatedAt"].as_i64().unwrap_or_else(now_ms);
+        let item = self.store.put_highlight(&b.id, id, at, value);
+        if item.updated_at == at {
+            self.server.enqueue(Change::new("highlight", &b.id, id, at, item.value.clone()));
+        }
         Response::json(&serde_json::to_value(item).unwrap_or_default())
     }
 
@@ -441,6 +540,7 @@ impl Core {
         let deleted = body["deleted"].as_bool().unwrap_or(false);
         let at = body["updatedAt"].as_i64().unwrap_or_else(now_ms);
         self.store.set_collection(&b.id, &name, deleted, at);
+        self.server.enqueue(Change::new("collection", &b.id, &name, at, json!({"deleted": deleted})));
         let st = self.store.state(&b.id);
         Response::json(&json!({
             "bookId": b.id, "kind": "collection", "id": name, "updatedAt": at,
@@ -454,7 +554,7 @@ impl Core {
         if size != "sm" && size != "md" {
             return Response::error(400, "size must be sm or md");
         }
-        match std::fs::read(self.store.cover_path(&b.id, size)) {
+        match std::fs::read(self.store.cover_path(&b.local_id, size)) {
             Ok(body) => Response::bytes("image/jpeg", body).cached("max-age=31536000, immutable"),
             Err(_) => Response::error(404, "no cover"),
         }
@@ -665,7 +765,7 @@ fn progress_json(p: Option<&Progress>) -> Value {
     match p {
         Some(p) if !p.locator.is_null() => json!({
             "locator": p.locator, "totalProgression": p.total_progression, "progressUpdatedAt": p.progress_updated_at,
-            "deviceName": "This computer",
+            "deviceName": if p.device_name.is_empty() { "This computer" } else { &p.device_name },
         }),
         _ => json!({"totalProgression": 0, "progressUpdatedAt": 0}),
     }

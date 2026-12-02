@@ -95,6 +95,8 @@ export type BookDetail = BookSummary & {
   highlights: number
   contents: Chapter[] | null
   file: { name: string; size: number; library: string }
+  /** Monterrey Desktop only: where the book is (this computer, the server, or both). */
+  desktop?: { local: boolean; server: boolean; downloaded: boolean; serverName: string }
 }
 
 export type BookList = { items: BookSummary[]; total: number; nextCursor: string }
