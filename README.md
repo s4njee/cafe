@@ -47,8 +47,28 @@ make ci-local        # run every CI job in fresh containers against a clean chec
 make app-run         # run the Flutter app on a device/emulator
 ```
 
-The Flutter app currently opens on a **design-system gallery**: the Library, Book Detail and
-Reading View building blocks with mockup data, in Paper and Night themes. Real screens arrive in M2.
+The Flutter app opens on the server connection screen. Finish server setup in the web UI,
+then run `make app-run` and sign in with the same account. Servers on the same network
+appear under **On this network** (the server advertises `_monterrey._tcp` over mDNS; see
+[deploy.md](deploy.md)). Otherwise enter the server's LAN address
+including the port, such as `192.168.1.10:8080`. Android emulators can reach a server on the
+development machine at `10.0.2.2:8080`. Use an explicit `https://` URL when your LAN server
+uses TLS.
+
+Opening a book downloads it for offline reading. Comics also offer **Read online** for
+page streaming. Open **Settings** from the Library avatar to manage downloads and
+choose Paper, Night, or system appearance. Sign in with the same account on another device
+to share reading positions, shelf status, highlights, notes, and collection membership.
+The app uploads offline changes when the server becomes reachable.
+
+The web Library has search, sorting, status shelves, and collections. Open a cover
+for book details, then start reading or choose a chapter from **Contents**. EPUB and
+CBZ positions sync with the mobile app. In an EPUB, select text to add a highlight
+or note. Comics can open as single pages, a two-page spread, or a vertical strip.
+
+In the web reader, use the arrow keys, Space, or Page Up and Page Down to turn pages.
+`T` opens Contents when available, `A` opens reading settings, and `F` toggles
+fullscreen where supported. Use Control and the scroll wheel or pinch to zoom a comic.
 
 ### Notes
 
@@ -62,13 +82,44 @@ Reading View building blocks with mockup data, in Paper and Night themes. Real s
 
 ## Running the server
 
-```bash
-make docker-build
-docker run --rm -p 8080:8080 monterrey:dev     # http://localhost:8080
-```
+1. Copy the example settings and point `BOOKS_DIR` at your books:
 
-Library configuration, accounts and Docker Compose arrive in M1. To try the spike EPUB
-reader against the sample library, see [docs/spikes/README.md](docs/spikes/README.md).
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Start the server. `make up` creates `./data` (so it's owned by you) and runs Docker Compose:
+
+   ```bash
+   make up
+   ```
+
+3. Open <http://localhost:8080>. On first run you create the admin account; after that
+   the page asks readers to sign in. **Admin** lists the libraries and any unreadable files,
+   has **Rescan now**, and lets you add readers, reset passwords and sign out devices.
+
+To enable admin uploads with Compose, set `MONTERREY_UPLOADS_DIR=/data/uploads` in
+`.env` and recreate the service with `make up`. In **Admin → Libraries**, drop EPUB
+or CBZ files into **Upload books** or use **Choose files**. The server indexes each
+file as it arrives, rejects fingerprints already present in the library, and accepts
+up to 512 MiB per file. To turn off uploads while retaining the library and reading
+history, add `Uploads=/data/uploads` to `MONTERREY_LIBRARIES` and unset
+`MONTERREY_UPLOADS_DIR` in the same configuration change.
+
+Books are picked up automatically. New, changed, moved and deleted files show up within a
+few seconds (file watching), and a full rescan runs every `MONTERREY_SCAN_INTERVAL`.
+A file that disappears is hidden but kept, with its reading state, for 30 days (or
+`MONTERREY_MISSING_GRACE`). That way an unplugged drive doesn't wipe anyone's progress,
+and a moved file keeps its identity.
+
+All settings are environment variables (see `.env.example` and `server/internal/config`).
+The HTTP API is described in [server/api/openapi.yaml](server/api/openapi.yaml).
+
+| Path in the container | What |
+|---|---|
+| `/books` | Your library, mounted read-only |
+| `/data/monterrey.db` | SQLite database (users, books, reading state) |
+| `/data/covers`, `/data/cache` | Cover thumbnails and resized comic pages (safe to delete; rebuilt on demand or next scan) |
 
 ## Licences
 

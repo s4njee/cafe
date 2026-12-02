@@ -6,6 +6,7 @@ Writes into DEST/Books and DEST/Comics:
   epub2-ncx-only.epub     EPUB 2 with only an NCX table of contents
   rtl-arabic.epub         EPUB 3, right-to-left page progression
   no-cover.epub           EPUB 3 without any cover image
+  sections-one-file.epub  contents entries pointing at #sections inside one chapter file
   corrupt.epub            truncated zip (scanner must record an error, not crash)
   Comics/Sample Series/Sample Series 001.cbz   ComicInfo.xml, mixed jpg/png/webp, a double-page spread
   Comics/Sample Series/Sample Series 002.cbz   nested folders, natural sort (2 < 10), __MACOSX junk, no ComicInfo
@@ -232,6 +233,59 @@ def cbz_manga(dest):
 # ---------------------------------------------------------------------------
 
 
+def sections_one_file(dest):
+    """Chapter 1 is one file holding three sections; the contents link to them by
+    #id, as many textbooks do. Each section is long enough to span several
+    Readium positions, so each should start at its own position."""
+    sections = "\n".join(
+        f'<section id="s{i}"><h2>1.{i} Section {i}</h2>\n' + "\n".join(f"<p>{LOREM}</p>" for _ in range(12)) + "</section>"
+        for i in range(1, 4)
+    )
+    ch1 = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head><title>Chapter 1</title></head>
+<body><h1>1 Introduction</h1>
+{sections}
+</body></html>"""
+    opf = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="en">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Sections in One File</dc:title>
+    <dc:creator>Ada Fixture</dc:creator>
+    <dc:language>en</dc:language>
+    <dc:identifier id="uid">urn:uuid:7d1d9a6e-0000-4000-8000-000000000105</dc:identifier>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>"""
+    nav = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en">
+<head><title>Contents</title></head>
+<body><nav epub:type="toc"><ol>
+  <li><a href="ch1.xhtml">1 Introduction</a><ol>
+    <li><a href="ch1.xhtml#s1">1.1 Section 1</a></li>
+    <li><a href="ch1.xhtml#s2">1.2 Section 2</a></li>
+    <li><a href="ch1.xhtml#s3">1.3 Section 3</a></li>
+  </ol></li>
+  <li><a href="ch2.xhtml">2 Next Chapter</a></li>
+</ol></nav></body></html>"""
+    files = [
+        ("META-INF/container.xml", CONTAINER),
+        ("OEBPS/content.opf", opf),
+        ("OEBPS/nav.xhtml", nav),
+        ("OEBPS/ch1.xhtml", ch1),
+        ("OEBPS/ch2.xhtml", _chapter("2 Next Chapter", [LOREM] * 6)),
+    ]
+    _write_epub(os.path.join(dest, "sections-one-file.epub"), files)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -262,6 +316,7 @@ def main():
         cover_png=page_image("Cover", (600, 900), "#B4532A", "PNG"),
     )
     corrupt(books)
+    sections_one_file(books)
 
     cbz_with_comicinfo(comics)
     cbz_nested_natural_sort(comics)

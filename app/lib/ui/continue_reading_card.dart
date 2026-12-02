@@ -14,6 +14,7 @@ class ContinueReadingCard extends StatelessWidget {
     required this.progress,
     this.cover,
     this.onTap,
+    this.onLongPress,
   });
 
   final String title;
@@ -24,6 +25,7 @@ class ContinueReadingCard extends StatelessWidget {
   final double progress;
   final ImageProvider? cover;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +35,7 @@ class ContinueReadingCard extends StatelessWidget {
       label: 'Continue reading $title, ${(progress * 100).round()} percent',
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Container(
           padding: const EdgeInsets.all(PaperSpace.s22),
           decoration: BoxDecoration(
@@ -41,7 +44,12 @@ class ContinueReadingCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              BookCover(title: title, author: author, image: cover, size: CoverSize.card),
+              BookCover(
+                title: title,
+                author: author,
+                image: cover,
+                size: CoverSize.card,
+              ),
               const SizedBox(width: PaperSpace.s22),
               Expanded(
                 child: ExcludeSemantics(
@@ -50,9 +58,15 @@ class ContinueReadingCard extends StatelessWidget {
                     children: [
                       Eyebrow('Continue reading', color: c.accent),
                       const SizedBox(height: PaperSpace.s6),
-                      Text(softHyphenate(title), style: PaperText.cardTitle.copyWith(color: c.ink)),
+                      Text(
+                        softHyphenate(title),
+                        style: PaperText.cardTitle.copyWith(color: c.ink),
+                      ),
                       const SizedBox(height: PaperSpace.s6),
-                      Text(meta, style: PaperText.body.copyWith(color: c.textSecondary)),
+                      Text(
+                        meta,
+                        style: PaperText.body.copyWith(color: c.textSecondary),
+                      ),
                       const SizedBox(height: PaperSpace.s16),
                       Row(
                         children: [
@@ -60,7 +74,9 @@ class ContinueReadingCard extends StatelessWidget {
                           const SizedBox(width: PaperSpace.s12),
                           Text(
                             '${(progress * 100).round()}%',
-                            style: PaperText.status.copyWith(color: c.textSecondary),
+                            style: PaperText.status.copyWith(
+                              color: c.textSecondary,
+                            ),
                           ),
                         ],
                       ),

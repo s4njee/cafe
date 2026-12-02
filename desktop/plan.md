@@ -1,0 +1,383 @@
+# Monterrey Desktop — plan
+
+A small desktop reader for EPUB and comic archives (CBZ, CBR, CB7), written in Rust, in the same
+coffee-and-paper design as the rest of Monterrey. It opens files from your disk with no account,
+and it can connect to a Monterrey server to read and sync the library there, like the iPad app.
+
+It follows the conventions of the main [plan.md](../plan.md):
+
+- **Priority:** P0 is needed for the first release, P1 should follow soon after, and P2 is nice to have.
+- **Size:** S is under a day, M is a few days, and L is a week or more.
+- **Status:** December 2026, nothing built yet.
+
+---
+
+## 1. Goals
+
+1. **Small.** A download of about 10 MB or less on each platform, a quick cold start, and low
+   memory at rest. This is the main goal and decides the toolkit.
+2. **Local first.** Opening `book.epub` or `comic.cbr` (by double-click, drag and drop, or
+   `monterrey path/to/file`) just works, with no server and no sign-in. A folder can be added as a
+   local library.
+3. **Same reading experience.** The same sensible defaults, settings sidebar, themes (Paper, Sepia,
+   Dusk, near-black coffee Night), fonts and place-keeping as the web and iPad readers. See
+   [backlog.md](../backlog.md) groups R1–R3.
+4. **Server when wanted.** It finds servers on the network (`_monterrey._tcp`), signs in, streams or
+   downloads books, and syncs positions, highlights and reading settings with your other devices.
+5. **Linux first, then macOS and Windows.** The owner reads on CachyOS (Arch), so Linux comes
+   first.
+
+**Not goals:** PDF, DRM, editing book metadata, library management beyond adding folders, and
+being a server.
+
+---
+
+## 2. The toolkit: gpui or Tauri
+
+### 2.1 The question underneath: does EPUB need a web engine?
+
+An EPUB is a zip of XHTML, CSS, images, fonts and sometimes SVG, MathML or JavaScript. Rendering one
+well means doing most of what a browser does:
+
+- **CSS:** the cascade, selectors, inherited publisher styles, `@font-face`, floats, tables,
+  `column` layout for pagination, hyphenation by language, and `writing-mode` for vertical Japanese.
+- **Embedded content:** SVG, MathML (textbooks, such as the Computer Graphics book in this library,
+  which also ships MathJax), inline images, ruby annotations, right-to-left text and bidi.
+- **Interaction:** text selection that maps to a position in the book (highlights, notes, search
+  hits), and footnote links.
+
+There are four ways to get that:
+
+| Option | What renders EPUB | Fidelity | Effort | State in Dec 2026 |
+|---|---|---|---|---|
+| **A. System webview** (WebKitGTK, WKWebView, WebView2) | A real browser engine | Very high: it is how EPUB is meant to be read. Readium's ts-toolkit (used by our web reader) runs on it unchanged. | Low: reuse the web reader. | Stable. Tauri 2 needs WebKitGTK 4.1 on Linux. |
+| **B. Own renderer in Rust** (parse XHTML/CSS, lay out with a text engine) | Our code | Low to medium: a CSS subset, no MathML, weak tables and floats. Real-world EPUBs (like the textbooks in this library) break. | Very high: months, and never finished. | — |
+| **C. Blitz** (Stylo CSS + Taffy layout + Vello, pure Rust) | An embeddable HTML/CSS engine | Medium and rising: good CSS layout, but no JavaScript, and selection, MathML and paged columns are open. | Medium, plus engine work. | Experimental (alpha releases in 2026). Worth watching, not building on. |
+| **D. Servo** | A full Rust browser engine | High | High: heavy to embed and large. | Maintained again, but embedding is not light. |
+
+**Yes, EPUB benefits from a webview.** There's also a concrete reason beyond fidelity: **position
+compatibility**. Monterrey syncs your place as Readium Locators (chapter file, progression, text
+around the spot). The web reader and the apps get these from Readium navigators running on real
+browser engines. A desktop reader on the same ts-toolkit navigator produces the same Locators, so
+"continue on the iPad" lands on the same sentence (backlog R3.3, R6.2). A home-grown renderer would
+need its own mapping between its layout and Readium's positions, which is a permanent source of
+off-by-a-page bugs.
+
+Comics are the opposite: a comic page is an image. Any toolkit can show it well, and a GPU-native
+one can do zoom and panning more smoothly than a webview.
+
+### 2.2 Tauri 2
+
+Tauri apps are a Rust core plus a web front-end shown in the **operating system's own webview**: no
+bundled browser.
+
+**For:**
+- **Smallest binary.** The app binary is typically a few MB, because the webview comes from the
+  system. On Linux that holds for `.deb`, `.rpm`, AUR and Flatpak (whose GNOME runtime includes
+  WebKitGTK). It does *not* hold for AppImage, which bundles WebKitGTK and grows past 70 MB. AppImage
+  is therefore not a target.
+- **EPUB as good as the web reader**, with the same ts-toolkit navigator and Locators.
+- **Most of the UI already exists.** `web/` has the library, book detail, the EPUB and comic
+  readers, the settings sidebar, notes, search and the coffee tokens (about 2,300 lines in
+  `web/src/reader` alone). The desktop app adds a platform adapter, not a second UI.
+- **Rust where it counts:** local files, archives (including CBR), the local library index, the
+  server client, sync, and serving book resources to the webview over a custom protocol (no
+  localhost port).
+- **Mature:** stable since Tauri 2.0. It has menus, file associations, deep links, an updater,
+  signing and bundling for all three platforms.
+
+**Against:**
+- **Three engines to test:** WebKitGTK on Linux, WKWebView on macOS and WebView2 (Chromium) on
+  Windows. The web reader is already tested on Playwright WebKit, Firefox and Chromium (M4), which
+  covers the families, but WebKitGTK versions vary by distro.
+- **Memory:** a webview process costs on the order of 100 MB once a book is open. That's fine for a
+  reader, but it isn't "tiny".
+- **Feel:** it's a web UI in a native window. Menus, file dialogs and the title bar are native, the
+  rest is HTML. With the Paper design that's acceptable, but it isn't GPU-native.
+- **Comics:** big pages go through the webview's image decoder. The web comic reader is smooth on
+  WebKit, but very large CBRs need Rust-side downscaling (as the server already does).
+
+### 2.3 gpui
+
+gpui is the GPU-accelerated UI framework behind the Zed editor: native, fast and pure Rust, with
+no web engine of its own. It is published on crates.io (0.2.x) and runs on macOS, Linux and Windows.
+
+**For:**
+- **Native and fast:** GPU-drawn UI, very low input latency, small memory at rest, and no JavaScript.
+- **Excellent for comics:** pages as GPU textures, smooth zoom and pan, and prefetching are all
+  natural.
+- **One language:** everything in Rust.
+- **Self-contained rendering:** the same pixels on every platform, with no distro webview to depend
+  on.
+
+**Against:**
+- **EPUB needs a web engine anyway.** Without one, it's option B (low fidelity, huge effort). With
+  one, it's gpui *plus* a webview: gpui-component has an optional `WebView` built on wry (Tauri's
+  webview library), and there's a separate, explicitly experimental gpui-wry crate (now gpui-webview 0.12, X11 or XWayland only on Linux). You'd then carry
+  both UI stacks, and the webview is a native child view: gpui can't draw over it, so popovers and
+  sheets have to sit beside the page (the R1.1 sidebar does; a bottom sheet over the page
+  wouldn't).
+- **Bigger, not smaller:** gpui and its renderer in the binary, plus the same system-webview
+  dependency for EPUB. Likely the largest option, to be measured.
+- **Everything else is new code:** the library, book detail, settings sidebar, notes, search and
+  sign-in would all be rewritten in gpui. That's months of UI work the web reader has already
+  done, and two UIs to keep in step afterwards.
+- **Young API:** gpui is pre-1.0 and changes between Zed releases, with thin documentation outside
+  Zed.
+
+### 2.4 Recommendation: Tauri 2, reusing the web reader
+
+| | Tauri 2 | gpui + webview | gpui, own EPUB renderer |
+|---|---|---|---|
+| Download size (Linux package) | **Smallest** (system WebKitGTK) | Larger (gpui + system webview) | Medium |
+| EPUB fidelity | **Browser-grade** | **Browser-grade** | Low |
+| Locators compatible with web/iPad | **Yes** (same ts-toolkit) | Yes | Hard |
+| Comics | Good (Rust downscaling) | **Best** | **Best** |
+| Work to first release | **Low** (reuse `web/`) | High (new UI + bridge) | Very high |
+| Native feel | Good | **Best** | **Best** |
+| Maturity | **Stable** | Experimental bridge | Experimental |
+
+**Choose Tauri 2.** The main goal (a small download) and the hardest problem (rendering real EPUBs
+faithfully and in sync with the other readers) both point to the system webview. Tauri is the
+smallest, most mature way to ship one, and it lets the desktop app reuse almost all of the web
+reader.
+
+gpui's real advantages (comics and native feel) don't outweigh rewriting the whole UI and still
+needing a webview for EPUB. **Revisit** if Blitz matures into a dependable paged EPUB renderer with
+selection: then a pure-Rust reader stops costing EPUB fidelity, and gpui becomes worth another look.
+
+**Confirmed by the D0 spike** ([ADR 0005](../docs/adr/0005-desktop-toolkit.md)), on Linux:
+
+- **Size:** Tauri's binary is 6.8 MB, including the web reader. The gpui binary is 17.5 MB
+  without it.
+- **EPUB:** both prototypes render with the same WebKitGTK, so fidelity is equal. Tauri was
+  slightly faster: 57 ms page turns against 67 ms.
+- **Comics:** gpui was better, at about 100 MB at rest against about 280 MB.
+- **gpui-webview's costs:** it only runs on X11 or XWayland, needs Rust 1.100 or later, and
+  can't share a lockfile with Tauri.
+
+The comic lesson carries over: Tauri should only ever receive screen-sized pages from Rust
+(ED1.3).
+
+---
+
+## 3. Architecture (Tauri)
+
+```text
+┌──────────────── webview (web/ front-end, desktop entry) ────────────────┐
+│  Library · Book detail · EpubReader (ts-toolkit) · ComicReader ·         │
+│  ReadingSettingsPanel · Notes · Search · Paper/coffee tokens             │
+│        │ platform adapter: local (Tauri commands) or server (HTTP)       │
+└────────┼─────────────────────────────────────────────────────────────────┘
+         │ invoke() commands            monterrey:// custom protocol
+┌────────┴──────────────────── Rust core (src-tauri) ──────────────────────┐
+│  library: folders, scan + watch, SQLite index (rusqlite)                 │
+│  epub:    OPF/nav → Readium Web Publication Manifest + positions          │
+│  comics:  CBZ (zip), CBR (unrar), CB7 (sevenz-rust), page downscaling    │
+│  server:  discovery (mdns-sd), device sign-in, API client (reqwest),     │
+│           downloads, sync journal (offline queue, last write wins)       │
+│  secrets: device token in the OS keychain (keyring)                       │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+- **One front-end.** `web/` gains a second entry (`desktop.html`) and a small platform adapter.
+  Calls that today go to `/api/...` with a cookie go either to the server (device token, like the
+  apps) or to local Tauri commands. The reader components, tokens, reading defaults and tests are
+  shared, so a fix lands in both.
+- **Books are served over `monterrey://`.** Resources come through a custom protocol, not a
+  localhost port: `monterrey://local/<id>/manifest.json`, chapter files, images, comic pages. This
+  is what ts-toolkit and the comic reader already consume from the server, with byte ranges for
+  large files.
+- **EPUB to manifest in Rust.** A small converter (container.xml → OPF → nav/NCX →
+  Readium Web Publication Manifest) plus the positions list. Readium's rule (and Adobe RMSDK's) is
+  one position per 1,024 bytes of each chapter's **compressed** size inside the zip (the archive
+  entry length), not of its text. That detail is easy to get wrong. Its output must match the
+  server's go-toolkit output on the whole sample library, so Locators and page numbers are
+  identical everywhere.
+- **Comics in Rust:** CBZ with `zip`, CBR with `unrar`, and CB7 with `sevenz-rust` (P1). Pages are
+  extracted on demand and downscaled to the window size for big pages, mirroring the server.
+  ComicInfo.xml gives reading direction and series.
+- **Design:** `design/tokens.json` and `design/reading-settings.json` already generate the CSS and
+  TypeScript the web reader uses, so the coffee palette (Night `#110C09`) and defaults come along
+  for free.
+- **Small by construction:** release profile with LTO, `opt-level = "s"`, `panic = "abort"`,
+  `strip = true` and `codegen-units = 1`, plus only the Tauri plugins actually used.
+
+---
+
+## 4. Milestones
+
+| Milestone | Outcome | Depends on |
+|---|---|---|
+| **D0** Spike and decision | Both toolkits measured. Decision recorded in an ADR. | — |
+| **D1** Local reader | Opens EPUB, CBZ and CBR files and folders from disk, with the full reading experience, offline. | D0 |
+| **D2** Server | Discovers and signs in to a Monterrey server, reads and downloads its books, syncs with other devices. | D1, server R5.4 (CBR) for server comics |
+| **D3** Desktop polish | Menus, shortcuts, multiple windows, accessibility, performance budgets met. | D1 |
+| **D4** Packaging and release | Signed packages for Linux, then Windows and macOS, with updates. | D1–D3 |
+
+---
+
+## D0 — Spike and decision
+
+**SD0.1 — Two thin prototypes (P0, M)**
+As the developer, I want to measure both toolkits before committing.
+- [x] **Tauri prototype** (`desktop/spike/tauri`):
+  - opens a local EPUB through `monterrey://` with the existing web reader;
+  - opens a CBZ or CBR in a minimal comic viewer.
+- [x] **gpui prototype** (`desktop/spike/gpui`):
+  - a native comic page view, without zoom or pan;
+  - the same EPUB in `gpui-webview`.
+  - It doesn't have a gpui sidebar.
+- [x] Both are built with the release profile above. They share `desktop/spike/core`, whose
+  manifests match the server on all 19 EPUBs.
+
+**SD0.2 — Measurements (P0, S)**
+- [x] Linux (CachyOS, Wayland; gpui through XWayland): binary size, first page, memory and page
+  turns. Recorded in ADR 0005.
+- [ ] For each prototype on Linux X11, and on macOS and Windows where available, record:
+  - binary and package size;
+  - cold start to the first page of Middlemarch;
+  - memory at rest and with a 300-page CBR open;
+  - page-turn latency (p95), and zoom smoothness on a 4K comic page.
+- [ ] EPUB fidelity on the reference set (backlog R9.1): the Computer Graphics book (MathJax and
+  figures), Arabic right-to-left, vertical Japanese, Middlemarch and a fixed-layout book. Record
+  screenshot comparisons against the web reader in Chrome.
+- [ ] Locators: open a position saved by the iPad; the same sentence must be on screen.
+
+**SD0.3 — Decision (P0, S)**
+- [x] `docs/adr/` gains "Desktop toolkit", with the numbers ([ADR 0005](../docs/adr/0005-desktop-toolkit.md):
+  **Tauri 2**). Tauri is the default unless gpui is
+  clearly better on size **and** within reach on EPUB fidelity, which section 2 doesn't expect.
+
+## D1 — Local reader
+
+### ED1.1 Opening books
+
+**SD1.1.1 — Open a file (P0, S)**
+As a reader, I want to open a book from my files and start reading.
+- [ ] Open from the File menu, by dropping a file on the window, from the command line
+  (`monterrey book.epub`), or by double-clicking a file associated with the app.
+- [ ] `.epub`, `.cbz`, `.cbr` and (P1) `.cb7` are accepted. Anything else gets a clear message,
+  not a blank window.
+- [ ] A recently opened file reopens at the same position.
+
+**SD1.1.2 — Local library (P0, M)**
+- [ ] Add one or more folders. They are scanned (EPUB and comic archives, nested folders) and
+  watched for changes, as on the server.
+- [ ] The Library screen is the web Library: covers, the cover-size slider, shelves (Reading, Want
+  to read, Finished), sort and search. Positions and statuses for local books are stored locally.
+- [ ] A file that moves inside a watched folder keeps its identity and reading state (the same
+  fingerprint as the server).
+
+### ED1.2 EPUB
+
+**SD1.2.1 — Readium-compatible manifest in Rust (P0, M)**
+- [ ] The converter produces a manifest (metadata, reading order, resources, contents with
+  `#fragment` progressions) and a positions list for every book in `tools/sample-library`.
+- [ ] A test compares them with the server's `/pub/manifest.json` and positions: identical reading
+  order and position counts. Contents entries are placed at the same positions (server extraction
+  version 2).
+
+**SD1.2.2 — Reading (P0, S)**
+- [ ] `EpubReader` runs unchanged against `monterrey://`. Pagination, the settings sidebar, line
+  length, the near-black Night theme, keeping your place, search, highlights and notes all work as
+  on the web.
+- [ ] MathML, SVG, right-to-left and vertical text render as in the system browser engine.
+
+### ED1.3 Comics
+
+**SD1.3.1 — CBZ, CBR and CB7 (P0, M)**
+- [ ] Pages are listed in natural order (2 before 10), ignoring `__MACOSX` and other junk, and read
+  on demand from the archive (solid RAR5 included).
+- [ ] Pages bigger than about twice the window are downscaled in Rust before display. The original
+  is used when zoomed in.
+- [ ] `ComicReader` works unchanged: single page, two-page spread, vertical strip, direction from
+  ComicInfo, and pinch or Ctrl+scroll zoom.
+- [ ] Licensing: `unrar` uses the UnRAR source, which allows extracting but not creating RAR files.
+  That's fine for a reader. The package metadata states it, and distro packaging notes it.
+
+## D2 — Server
+
+**SD2.1 — Find and sign in (P0, S)**
+- [ ] Servers on the network appear by name (mDNS `_monterrey._tcp`, as on the iPad). An address
+  can also be typed.
+- [ ] Sign-in uses the device flow (`client: "device"`), like the apps. The token is kept in the
+  OS keychain (Secret Service on Linux, Keychain on macOS, Credential Manager on Windows), never in
+  a file.
+
+**SD2.2 — Read and download (P0, M)**
+- [ ] The server's library appears beside local folders, with the same Library screen. EPUBs stream
+  through the server's manifest, comics through its page API.
+- [ ] Download for offline: the file, positions and details are cached. Cached details refresh when
+  the server's are newer (as the iPad app now does).
+
+**SD2.3 — Sync (P0, M)**
+- [ ] Positions, statuses, highlights, notes and reading settings (format v2: only chosen values)
+  sync with the same rules as the apps: an offline queue, last write wins, and the "continue where
+  you left off on <device>" prompt.
+- [ ] A position saved on the iPad opens on the same sentence on the desktop, and back again.
+
+## D3 — Desktop polish
+
+**SD3.1 — Keyboard and menus (P1, S)**
+- [ ] The web reader's shortcuts (arrows, Space, `T`, `A`, `F`, `Esc`), plus native menus and
+  standard shortcuts for Open, Close, Find, Zoom and Full screen.
+
+**SD3.2 — Windows and state (P1, S)**
+- [ ] One window per book, if wanted. Window size, position and sidebar state are remembered per
+  book.
+
+**SD3.3 — Accessibility (P1, M)**
+- [ ] Screen readers (Orca, VoiceOver, Narrator) can read the library and the book text through
+  the webview's accessibility tree. High contrast and Reduce Motion follow the OS.
+
+**SD3.4 — Performance budgets (P0, S)**
+- [ ] Cold start to the last-read page in under 1 s on the owner's machine.
+- [ ] Page turns at 60 fps, and memory at rest within the D0 baseline +20%.
+- [ ] Checked in CI on Linux.
+
+## D4 — Packaging and release
+
+**SD4.1 — Linux (P0, M)**
+- [ ] An AUR `PKGBUILD` (depends on `webkit2gtk-4.1`), `.deb`, `.rpm` and a Flatpak (GNOME
+  runtime). Package size of about 10 MB or less.
+- [ ] AppImage is not offered, because it would bundle WebKitGTK (70+ MB).
+
+**SD4.2 — Windows and macOS (P1, M)**
+- [ ] Windows: an `.msi` that uses the system's WebView2 (preinstalled on Windows 10 and 11).
+- [ ] macOS: a universal `.dmg`. Notarization needs a paid Apple Developer account; the free team
+  used for the iPad can't notarize.
+
+**SD4.3 — Updates (P2, S)**
+- [ ] The Tauri updater with signed releases, or the system package manager on Linux.
+
+---
+
+## 5. Risks
+
+| Risk | Mitigation |
+|---|---|
+| WebKitGTK differs by distro (version, MathML, performance) | Build against the oldest supported WebKitGTK 4.1; run the web reader's Playwright WebKit suite; add a fidelity check on CachyOS and one Debian/Ubuntu LTS. |
+| Rust EPUB-to-manifest output drifts from the server's | The comparison test against the server on the whole sample library (SD1.2.1) runs in CI. |
+| Large comics are slow in a webview | Rust-side downscaling and prefetching; measure in D0; fall back to a native comic view if it fails the budget. |
+| CBR licensing (UnRAR) | Extract-only use is allowed; note it in packaging. Offer CB7 and CBZ as open alternatives. |
+| The `web/` front-end grows desktop-only branches | All differences go in the platform adapter; reader components stay shared and tested once. |
+
+## 6. Open questions
+
+- **Repository layout:** a `desktop/` folder in this repo (shares `web/`, `design/` and the sample
+  library) or a separate repository? This plan assumes `desktop/` here.
+- **Server-side CBR:** backlog R5.4 adds CBR to the server. The Rust CBR code could become a small
+  library both use, or the Go server uses its own. Decide before D2.
+- **Should the desktop app also serve its library to the iPad** (a mini server)? Not planned; the
+  Docker server is the shared library.
+
+## 7. References
+
+- gpui-component's optional `WebView` (wry): <https://longbridge.github.io/gpui-component/docs/components/webview>
+- gpui-wry, described by its author as experimental: <https://docs.rs/crate/gpui-wry/0.5.0>
+- Blitz, the experimental HTML/CSS engine behind Dioxus Native: <https://github.com/DioxusLabs/blitz>
+- Tauri webview versions (WebKitGTK 4.1 on Linux): <https://v2.tauri.app/reference/webview-versions/>
+- Tauri AppImage size (bundles WebKitGTK): <https://v2.tauri.app/distribute/appimage/>
+- Readium positions rule (archive entry length ÷ 1024): go-toolkit
+  `pkg/parser/epub/positions_service.go`, `RecommendedReflowableStrategy`

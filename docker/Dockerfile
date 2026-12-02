@@ -20,14 +20,21 @@ COPY server/ ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
     -ldflags "-s -w -X monterrey/server/internal/httpapi.Version=${VERSION}" \
-    -o /out/monterrey ./cmd/monterrey
+    -o /out/monterrey ./cmd/monterrey \
+ && mkdir -p /out/data /out/books
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=server /out/monterrey /app/monterrey
 COPY --from=web /web/dist /app/web
+# Empty mount points, writable by the default user so `docker run` works without volumes.
+# With Compose, ./data and your books folder are mounted over them.
+COPY --from=server --chown=65532:65532 /out/data /data
+COPY --from=server /out/books /books
 ENV MONTERREY_LISTEN=:8080 \
-    MONTERREY_WEB_DIR=/app/web
+    MONTERREY_WEB_DIR=/app/web \
+    MONTERREY_DATA_DIR=/data
 EXPOSE 8080
+VOLUME ["/data"]
 # Override with `user:` in compose to match the owner of your data directory (e.g. 1000:1000).
 USER nonroot:nonroot
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD ["/app/monterrey", "healthcheck"]

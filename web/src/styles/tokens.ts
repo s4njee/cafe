@@ -18,7 +18,7 @@ export const readerThemes = {
   paper: { label: 'Paper', bg: '#F5EEE1', ink: '#3B2A1E', isDark: false },
   sepia: { label: 'Sepia', bg: '#E6D2AE', ink: '#4A2F1C', isDark: false },
   dusk: { label: 'Dusk', bg: '#4A3A30', ink: '#E9D6B6', isDark: true },
-  night: { label: 'Night', bg: '#1E1611', ink: '#ECDCC0', isDark: true },
+  night: { label: 'Night', bg: '#110C09', ink: '#ECDCC0', isDark: true },
 } as const
 
 export type ReaderThemeName = keyof typeof readerThemes

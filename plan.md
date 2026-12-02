@@ -62,7 +62,7 @@ flowchart LR
 | Mobile | **Flutter** (stable channel), Riverpod, go_router, drift (SQLite), dio | One codebase for iOS and Android, as the user asked. |
 | EPUB rendering (mobile) | **Readium Kotlin + Swift toolkits** through **`flutter_readium` 0.10.1**, pinned and kept behind our own `ReaderEngine` interface ([ADR 0001](docs/adr/0001-readium-flutter.md); Android verified, iOS still to verify on a Mac). | Readium is the standard open reading engine: pagination, CSS preferences, fonts, search, positions and portable **Locators**. |
 | CBZ rendering (mobile) | **Flutter-native page viewer** (PageView + InteractiveViewer, image cache), not Readium's image navigator. | Full control over zoom, two-page spreads, webtoon scroll and prefetch. Pages can stream from the server without downloading the whole archive. Progress still uses the Locator shape, so sync stays uniform. |
-| Server | **Go** single binary, standard-library `net/http` router, SQLite (modernc, CGO-free), **Readium go-toolkit for EPUB only**, built with tag `readium_nocloud` ([ADR 0002](docs/adr/0002-web-reader.md)) | Small image and low memory. go-toolkit parses EPUB and serves a **Readium Web Publication Manifest (RWPM)**, which the browser reader needs. |
+| Server | **Go** single binary, standard-library `net/http` router, SQLite (modernc, CGO-free), **Readium go-toolkit for EPUB only**, built with tag `readium_nocloud` ([ADR 0002](docs/adr/0002-web-reader.md), [ADR 0003](docs/adr/0003-server-core.md)) | Small image and low memory. go-toolkit parses EPUB and serves a **Readium Web Publication Manifest (RWPM)**, which the browser reader needs. |
 | Web reader | **TypeScript + Vite + React**, **Readium ts-toolkit** navigator for EPUB, custom CBZ viewer. Built into the server image as static files. Thorium Web (React on ts-toolkit) is a reference or fork candidate. | ts-toolkit uses the same Locator model as the mobile toolkits, so positions are portable. |
 | Design tokens | `design/tokens.json` is the source of truth. A script generates Dart (`ThemeExtension`) and CSS custom properties. | One set of tokens for both clients. Values come from the handoff README. |
 | Fonts | Literata and DM Sans (OFL), bundled in the app and the web build. Not loaded from Google Fonts at runtime. | Works offline, and the same fonts are injected into Readium as reading fonts. |
@@ -122,7 +122,7 @@ Story IDs: `S<milestone>.<epic>.<n>`. Priority: **P0** must ship in the mileston
 
 ## M0 — Foundations & spikes
 
-> **Status (2026-11-23): everything that can run on Linux is done and verified. Two checks need hardware: iOS and a physical Android phone.**
+> **Status (2026-11-23): closed.** Everything that runs on Linux is done and verified. By decision of the project owner, the iOS checks and the real-phone fps check move to M2 (see S2.0.1), and GitHub CI waits on an Actions billing fix; `make ci-local` covers it until then.
 >
 > | Story | Status | Where |
 > |---|---|---|
@@ -203,6 +203,17 @@ As a reader, I want my position to be the same on phone and laptop, so this must
 ---
 
 ## M1 — Server core in Docker
+
+> **Status (2026-11-23): done.** All P0/P1 stories are implemented, tested and verified end to end in Docker against the sample library ([ADR 0003](docs/adr/0003-server-core.md)).
+>
+> | Area | Evidence |
+> |---|---|
+> | E1.1 Deployment | `compose.yaml` + `.env.example` + `make up`; image ~10 MB, healthy in seconds; config errors name the variable; first-run setup page, then `409` |
+> | E1.2 Ingestion | 13 EPUBs + 3 CBZs scanned, corrupt file reported; moves keep identity; unmounted root marks nothing missing; new file picked up by the watcher in **2.1 s**; 5,000 books: first scan 8.6 s, unchanged rescan **25 ms** |
+> | E1.3 Auth | argon2id, device tokens and web sessions, CSRF header, 5/min login limit, users/devices/admin API and pages |
+> | E1.4 API | list/search/sort/paginate in **~7 ms** at 5,000 books; detail with Contents mapped to positions; ranged downloads (`206`); EPUB as RWPM; comic pages resized in **73 ms**; `server/api/openapi.yaml` validated with Redocly and checked against the routes |
+>
+> Changes from the stories as written: thumbnails are JPEG, not WebP (no pure-Go WebP encoder). Book state (`PUT /api/books/{id}/state`) and the home endpoint arrived early, because the library listing needs them. Progress sync itself is still M3.
 
 ### E1.1 Deployment & configuration
 
@@ -307,13 +318,45 @@ As a client, I want individual comic pages without downloading the archive.
 
 ## M2 — Mobile reader MVP
 
+> **Status (2026-11-23).** The mobile MVP is implemented and runs on the Android tablet
+> emulator against M1. The app connects and signs in, shows the Paper library and Book
+> Detail, downloads books, and reads local EPUB and CBZ files. The CBZ reader also
+> streams pages online. Downloads, Locators, collections and preferences are scoped to
+> the server account on this device.
+>
+> Android smoke checks covered sign-in, Paper and Night reading, jumping into Middlemarch
+> from Book Detail, and RTL manga page turns. After shutting down the server and
+> restarting the app, the downloaded shelf reopened Middlemarch at page 6 and the manga
+> at page 2. An interrupted background download resumed with HTTP 206 on Android.
+> Revoking the Android device token prompted sign-in and kept all four downloads.
+> Removing a book in Settings updated the download list and storage total.
+> The Android worker restarts short partial transfers up to 1 MiB. Android APK builds,
+> `make test`, and `make lint` pass.
+>
+> S2.0.1 still needs a Mac, an iOS device, and a physical mid-range Android phone.
+> The 2,000-book mobile frame-rate target also needs measurement. Android's network
+> security XML supports domain rules, so the app enforces the private-address policy
+> when it accepts a cleartext server origin. Reading positions and collection
+> membership were local in M2. M3 adds sync and annotation authoring.
+>
+> See [mobile setup and usage](app/README.md).
+
+### E2.0 Carried over from M0
+
+**S2.0.1 — iOS and real-device validation (P0)**
+As a developer, I want the Readium spike checked on iOS and on a real Android phone before the reader is built on it.
+- [ ] `spikes/readium_spike` runs on an iPad simulator and an iPhone/iPad: open, paginate, TOC jump, preferences, selection actions (S0.3.1 criteria).
+- [ ] The web and Android Locators in `docs/spikes/out/` restore on iOS within ±1 position, and the other way round (S0.3.3).
+- [ ] Page turns on a real mid-range Android phone: p95 frame time ≤ 16.7 ms in a release build.
+- [ ] ADR 0001 is updated with the results.
+
 ### E2.1 Server connection & sign-in
 
 **S2.1.1 — Connect to a server (P0)**
 As a reader, I want to point the app at my home server.
 - [ ] The first launch shows a connect screen in Paper styling. The server URL is entered manually (scheme optional; `http://` is accepted only for private-range IPs, `.local` and Tailscale `100.x` addresses).
 - [ ] The app checks `/healthz` and the server version, and shows a clear error for unreachable, wrong-service or incompatible-version servers.
-- [ ] **P2:** discover servers on the LAN via mDNS (`_monterrey._tcp`), which the server advertises.
+- [x] **P2:** discover servers on the LAN via mDNS (`_monterrey._tcp`), which the server advertises. *(Done 2026-12-01: `server/internal/discovery` with host networking in Compose; the connect screen lists servers via `bonsoir`. Verified from macOS Bonjour and on the iPad Air; see deploy.md.)*
 - [ ] iOS: `NSAllowsLocalNetworking` and a local-network usage description are set. Android: a network-security config allows cleartext only for private ranges.
 
 **S2.1.2 — Sign in & stay signed in (P0)**
@@ -422,6 +465,23 @@ As a comics reader, I want smooth page turning and zoom.
 
 ## M3 — Sync
 
+> **Status (2026-11-23).** Implemented and verified on the Android tablet emulator and
+> Chromium. The server syncs reading positions, shelf status, highlights, notes, and
+> collection membership. Mobile persists changes in an account-scoped outbox and
+> reports the last sync and pending count in Settings.
+>
+> An Android note made offline survived a restart, uploaded on reconnect, and
+> rendered on the same passage in Chromium. A browser highlight rendered on the
+> selected passage on Android. Chromium restored all five Android Locators from the
+> S0.3.3 set within one position. The Android release build tested both **Jump** and
+> **Stay** against a newer browser position. Marking a comic finished on its last
+> page synced both the status and its final position.
+>
+> The authenticated browser EPUB view reuses the existing Readium navigator for M3.
+> Full web reading and collection management remain in M4 and M5. Native device
+> verification remains in S2.0.1. See [ADR 0004](docs/adr/0004-reading-sync.md) for
+> conflict resolution, retries, and the M2 migration.
+
 ### E3.1 Reading progress sync
 
 **S3.1.1 — Push & pull progress (P0)**
@@ -466,53 +526,93 @@ As a reader, I want changes made offline to sync later.
 
 ## M4 — Web reader
 
+> **Status (2026-11-29).** The web shell, Library, Book Detail, EPUB and CBZ
+> readers, and opt-in admin Uploads library are implemented.
+> [The browser smoke test](web/e2e/m4-smoke.mjs) passed in Chrome, Firefox and
+> Playwright WebKit, including EPUB and CBZ uploads and duplicate rejection.
+> WebKit also passed the touch flow with iPad device emulation. Chrome restored
+> all five Android EPUB sample Locators within one position. Native desktop
+> and iPadOS Safari verification remains open.
+
 ### E4.1 Web shell & auth
 
 **S4.1.1 — Sign in on the web (P0)**
 As a laptop reader, I want to sign in from a browser.
-- [ ] The server serves the SPA at `/`. The sign-in page is styled in Paper.
-- [ ] Session cookie auth with CSRF protection on mutating requests. Sign out ends the session.
+- [x] The server serves the SPA at `/`. The sign-in page is styled in Paper.
+- [x] Session cookie auth with CSRF protection on mutating requests. Sign out ends the session.
 
 ### E4.2 Library & detail on the web
 
 **S4.2.1 — Responsive library (P0)**
-- [ ] The Library matches the mockup structure (header, tabs, continue card, shelf grid). The grid adapts its column count to the window width (4 → 8+).
-- [ ] The Book Detail page matches the mockup, with Contents rows linking into the reader.
-- [ ] Day/night follows the OS, with a manual toggle.
+- [x] The Library matches the mockup structure (header, tabs, continue card, shelf grid). The grid adapts its column count to the window width (4 → 8+).
+- [x] The Book Detail page matches the mockup, with Contents rows linking into the reader.
+- [x] Day/night follows the OS, with a manual toggle.
 
 **S4.2.2 — Upload books (P2)**
-- [ ] An admin can drag and drop EPUB/CBZ files into a configured writable "Uploads" library. They appear after the scan. Duplicates are detected by fingerprint.
+- [x] An admin can drag and drop EPUB/CBZ files into a configured writable "Uploads" library. They appear after the scan. Duplicates are detected by fingerprint.
 
 ### E4.3 EPUB in the browser
 
 **S4.3.1 — Read EPUB (P0)**
 As a laptop reader, I want to read in the browser with the same feel as the app.
-- [ ] The ts-toolkit navigator loads the book's RWPM (S1.4.4) and applies the Paper reading preferences (same fonts, size steps, themes).
-- [ ] Paginated by default, with two columns on wide screens (≥ 1200 px) when the user turns it on.
-- [ ] Shared chrome: back, title, "Aa", TOC, scrubber, and "Page X of Y".
+- [x] The ts-toolkit navigator loads the book's RWPM (S1.4.4) and applies the Paper reading preferences (same fonts, size steps, themes).
+- [x] Paginated by default, with two columns on wide screens (≥ 1200 px) when the user turns it on.
+- [x] Shared chrome: back, title, "Aa", TOC, scrubber, and "Page X of Y".
 
 **S4.3.2 — Sync on the web (P0)**
-- [ ] Opening a book restores the synced position. Progress and highlights sync using the same API and rules as mobile.
-- [ ] Highlights and notes can be created with mouse selection.
+- [x] Opening a book restores the synced position. Progress and highlights sync using the same API and rules as mobile.
+- [x] Highlights and notes can be created with mouse selection.
 
 ### E4.4 CBZ in the browser
 
 **S4.4.1 — Read CBZ (P0)**
-- [ ] Pages are streamed at an appropriate width for the window and devicePixelRatio, with prefetching.
-- [ ] Single-page, two-page spread and vertical scroll modes. Zoom with ctrl+scroll or pinch.
+- [x] Pages are streamed at an appropriate width for the window and devicePixelRatio, with prefetching.
+- [x] Single-page, two-page spread and vertical scroll modes. Zoom with ctrl+scroll or pinch.
 
 ### E4.5 Desktop ergonomics
 
 **S4.5.1 — Keyboard & mouse (P1)**
-- [ ] ←/→, Space and PageUp/PageDown turn pages. `T` opens the TOC, `A` opens settings, `F` toggles fullscreen, `Esc` closes overlays.
-- [ ] Clicking the page margins turns the page. The scroll wheel turns pages in paged mode.
+- [x] ←/→, Space and PageUp/PageDown turn pages. `T` opens the TOC, `A` opens settings, `F` toggles fullscreen, `Esc` closes overlays.
+- [x] Clicking the page margins turns the page. The scroll wheel turns pages in paged mode.
 
 **S4.5.2 — Browser support (P1)**
-- [ ] Works on current Chrome, Firefox and Safari (desktop and iPadOS Safari).
+- [x] Chrome and Firefox desktop reader smoke tests.
+- [x] Playwright WebKit desktop smoke test and iPad emulated touch flow.
+- [ ] Verify native Safari on macOS and iPadOS.
 
 ---
 
 ## M5 — Reading experience polish
+
+> **Status (2026-11-23).** The reading-polish pass is implemented on mobile and web.
+> It was verified on the Android tablet emulator (and at phone size with 200% font scale)
+> and in Chrome via [web/e2e/m5-settings.mjs](web/e2e/m5-settings.mjs). The M4 smoke test
+> was updated for the new settings panel and still passes. Settings and reading speed are
+> per-user server state (`GET/PUT /api/me/settings`, `POST /api/me/reading-speed`).
+> In-book search is `GET /api/books/{id}/search` on web and Readium search on mobile; both
+> found the same 659 matches in Middlemarch.
+>
+> | Story | Status | Notes |
+> |---|---|---|
+> | S5.1.1 settings sheet | Done (P0/P1) | Swatches Auto/Paper/Sepia/Dusk/Night, warmth 2200–6500 K, 7 sizes, 5 fonts, Page turns/Scroll. Changes preview live behind a clear sheet and sync last-write-wins across devices (web ↔ Android checked). Per-book overrides (P2) are open. |
+> | S5.1.2 advanced typography | Done | Line height, margins, justify, hyphenation and publisher styles. ts-toolkit has no publisher-styles switch, so that toggle only takes effect on mobile. |
+> | S5.2.1 day/night everywhere | Partial | The reader, sheets and dialogs follow the page theme. Goldens still only cover the widget gallery, not every screen. Pressed states were not audited. |
+> | S5.3.1 notes list | Done, design pending | Grouped by chapter, with colour filter, search and jump to passage on both clients. The Claude Design frame for this screen has not been made yet. |
+> | S5.3.2 export | Done | Markdown via the share sheet on mobile and a download on web. |
+> | S5.4.1 time left | Done | Median of the last 200 page-dwell samples (3 s–5 min, 60–1200 wpm), 250 wpm until 10 samples. CBZ shows pages left. |
+> | S5.4.2 stats (P2) | Open | |
+> | S5.5.1 collections | Not audited | Collections exist from M3. Rename/delete, cover mosaics and series auto-collections have not been checked against this story. |
+> | S5.6.1 library search | Existing | Shipped in M2/M4. Not re-verified in M5. |
+> | S5.6.2 in-book search | Done | Snippets with chapter titles. Jumping highlights the match (decoration group `monterrey-search`). |
+> | S5.7.1 phone layouts | Partial | Below 600 dp: 3-column shelf and 20 px gutters. Library and detail were checked at 1080×2340 and 200% font. There are no phone frames in Claude Design yet, and the landscape two-column reader is open. |
+> | S5.7.2 accessibility | Partial | Reduce Motion (Flutter `disableAnimations`, CSS `prefers-reduced-motion`) is done. High-contrast palettes apply when the OS asks (`highContrast` / `prefers-contrast: more`). TalkBack/VoiceOver walkthroughs and the reader chrome at 200% are open. |
+>
+> **Contrast exceptions.** With the default tokens, `text-faint` (2.3–2.8:1) and
+> `text-tertiary` (2.8–4.0:1) on `bg`, and the day `accent` (4.3:1), fall below AA 4.5:1.
+> They are kept for decorative and secondary text, as designed. The `highContrast` section of
+> [design/tokens.json](design/tokens.json) raises all three above 4.5:1 and is applied
+> automatically when the OS requests more contrast. Whether to change the defaults
+> is a designer decision.
 
 ### E5.1 Reading settings sheet (reference: 1b, screen 3, restyled with Paper tokens)
 

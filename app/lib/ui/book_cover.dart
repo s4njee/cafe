@@ -23,7 +23,8 @@ String softHyphenate(String text, {int minWord = 8, int minFragment = 3}) {
       for (var i = minFragment; i <= w.length - minFragment; i++) {
         if (i - last < minFragment || i + 1 >= w.length) continue;
         final vcv = vowel(w[i - 1]) && !vowel(w[i]) && vowel(w[i + 1]);
-        final vccv = i >= 2 &&
+        final vccv =
+            i >= 2 &&
             vowel(w[i - 2]) &&
             !vowel(w[i - 1]) &&
             !vowel(w[i]) &&
@@ -103,7 +104,11 @@ class BookCover extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (image != null)
-              Image(image: image!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _placeholder())
+              Image(
+                image: image!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _placeholder(),
+              )
             else
               _placeholder(),
             // Inset spine band along the left edge.
@@ -119,7 +124,10 @@ class BookCover extends StatelessWidget {
       ),
     );
 
-    cover = AspectRatio(aspectRatio: fixed != null ? fixed.aspectRatio : 2 / 3, child: cover);
+    cover = AspectRatio(
+      aspectRatio: fixed != null ? fixed.aspectRatio : 2 / 3,
+      child: cover,
+    );
     if (w != null) cover = SizedBox(width: w, child: cover);
     return Semantics(
       image: true,
@@ -129,64 +137,94 @@ class BookCover extends StatelessWidget {
   }
 
   /// Cover width each size was designed at; placeholder type scales from it.
-  static const _designWidth = {CoverSize.grid: 121.0, CoverSize.card: 110.0, CoverSize.hero: 190.0};
+  static const _designWidth = {
+    CoverSize.grid: 121.0,
+    CoverSize.card: 110.0,
+    CoverSize.hero: 190.0,
+  };
 
   Widget _placeholder() {
     final (bg, fg) = placeholderColors(title);
-    final (pad, titleSize, titleHeight, authorSize, authorTracking, authorOpacity) = switch (size) {
+    final (
+      pad,
+      titleSize,
+      titleHeight,
+      authorSize,
+      authorTracking,
+      authorOpacity,
+    ) = switch (size) {
       CoverSize.grid => (const EdgeInsets.all(10), 13.0, 1.15, 8.0, 0.10, 0.8),
-      CoverSize.card => (const EdgeInsets.symmetric(horizontal: 12, vertical: 14), 16.0, 1.1, 9.0, 0.12, 0.8),
-      CoverSize.hero => (const EdgeInsets.symmetric(horizontal: 18, vertical: 22), 28.0, 1.05, 10.0, 0.14, 0.85),
+      CoverSize.card => (
+        const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        16.0,
+        1.1,
+        9.0,
+        0.12,
+        0.8,
+      ),
+      CoverSize.hero => (
+        const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+        28.0,
+        1.05,
+        10.0,
+        0.14,
+        0.85,
+      ),
     };
     return ColoredBox(
       color: bg,
-      child: LayoutBuilder(builder: (context, box) {
-        // Scale type and padding with the rendered width (e.g. a smaller hero on phones),
-        // never below 70% so labels stay legible.
-        final k = (box.maxWidth / _designWidth[size]!).clamp(0.7, 1.6);
-        final tSize = titleSize * k;
-        final aSize = authorSize * k;
-        return Padding(
-          padding: pad * k,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Flexible(
-                child: Text(
-                  softHyphenate(title),
-                  overflow: TextOverflow.fade,
-                  style: PaperText.coverTitle.copyWith(
-                    fontSize: tSize,
-                    height: titleHeight,
-                    color: fg,
-                    fontVariations: [const FontVariation('wght', 500), FontVariation('opsz', tSize.clamp(7, 72))],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Scale type and padding with the rendered width (e.g. a smaller hero on phones),
+          // never below 70% so labels stay legible.
+          final k = (box.maxWidth / _designWidth[size]!).clamp(0.7, 1.6);
+          final tSize = titleSize * k;
+          final aSize = authorSize * k;
+          return Padding(
+            padding: pad * k,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Text(
+                    softHyphenate(title),
+                    overflow: TextOverflow.fade,
+                    style: PaperText.coverTitle.copyWith(
+                      fontSize: tSize,
+                      height: titleHeight,
+                      color: fg,
+                      fontVariations: [
+                        const FontVariation('wght', 500),
+                        FontVariation('opsz', tSize.clamp(7, 72)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const Spacer(),
-              if (author != null) ...[
-                if (size == CoverSize.hero)
-                  Container(
-                    width: 28 * k,
-                    height: 1,
-                    margin: EdgeInsets.only(bottom: 10 * k),
-                    color: fg.withValues(alpha: 0.6),
+                const Spacer(),
+                if (author != null) ...[
+                  if (size == CoverSize.hero)
+                    Container(
+                      width: 28 * k,
+                      height: 1,
+                      margin: EdgeInsets.only(bottom: 10 * k),
+                      color: fg.withValues(alpha: 0.6),
+                    ),
+                  Text(
+                    author!.toUpperCase(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: PaperText.coverAuthor.copyWith(
+                      fontSize: aSize,
+                      letterSpacing: aSize * authorTracking,
+                      color: fg.withValues(alpha: authorOpacity),
+                    ),
                   ),
-                Text(
-                  author!.toUpperCase(),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: PaperText.coverAuthor.copyWith(
-                    fontSize: aSize,
-                    letterSpacing: aSize * authorTracking,
-                    color: fg.withValues(alpha: authorOpacity),
-                  ),
-                ),
+                ],
               ],
-            ],
-          ),
-        );
-      }),
+            ),
+          );
+        },
+      ),
     );
   }
 }

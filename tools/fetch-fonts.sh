@@ -12,6 +12,16 @@ FILES=(
   "dmsans/DMSans[opsz,wght].ttf:DMSans.ttf"
   "dmsans/DMSans-Italic[opsz,wght].ttf:DMSans-Italic.ttf"
   "dmsans/OFL.txt:DMSans-OFL.txt"
+  # Reading-font choices in the settings sheet (plan S5.1.1).
+  "newsreader/Newsreader[opsz,wght].ttf:Newsreader.ttf"
+  "newsreader/Newsreader-Italic[opsz,wght].ttf:Newsreader-Italic.ttf"
+  "newsreader/OFL.txt:Newsreader-OFL.txt"
+  "sourceserif4/SourceSerif4[opsz,wght].ttf:SourceSerif4.ttf"
+  "sourceserif4/SourceSerif4-Italic[opsz,wght].ttf:SourceSerif4-Italic.ttf"
+  "sourceserif4/OFL.txt:SourceSerif4-OFL.txt"
+  "atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext[wght].ttf:AtkinsonHyperlegibleNext.ttf"
+  "atkinsonhyperlegiblenext/AtkinsonHyperlegibleNext-Italic[wght].ttf:AtkinsonHyperlegibleNext-Italic.ttf"
+  "atkinsonhyperlegiblenext/OFL.txt:AtkinsonHyperlegibleNext-OFL.txt"
 )
 for dest in "$ROOT/app/assets/fonts" "$ROOT/web/public/fonts"; do mkdir -p "$dest"; done
 for entry in "${FILES[@]}"; do

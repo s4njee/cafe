@@ -4,68 +4,189 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
+	"monterrey/server/internal/auth"
+	"monterrey/server/internal/config"
+	"monterrey/server/internal/discovery"
 	"monterrey/server/internal/httpapi"
+	"monterrey/server/internal/library"
 	"monterrey/server/internal/rwpm"
+	"monterrey/server/internal/store"
 )
 
 func main() {
-	addr := envOr("MONTERREY_LISTEN", ":8080")
+	cfg, err := config.FromEnv()
 
 	// `monterrey healthcheck` probes the local server; used by the container
 	// HEALTHCHECK because the distroless image has no shell or curl.
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		os.Exit(healthcheck(addr))
+		listen := cfg.Listen
+		if listen == "" {
+			listen = ":8080"
+		}
+		os.Exit(healthcheck(listen))
 	}
 
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel()}))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	if err := run(cfg, log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(cfg config.Config, log *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	if cfg.UploadsDir != "" {
+		if err := os.MkdirAll(cfg.UploadsDir, 0o755); err != nil {
+			return fmt.Errorf("MONTERREY_UPLOADS_DIR: %w", err)
+		}
+	}
+	st, err := store.Open(ctx, filepath.Join(cfg.DataDir, "monterrey.db"))
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer st.Close()
+
+	if cfg.AdminUser != "" {
+		if err := bootstrapAdmin(ctx, st, cfg.AdminUser, cfg.AdminPassword, log); err != nil {
+			return fmt.Errorf("MONTERREY_ADMIN_USER: %w", err)
+		}
+	}
+
+	libs := map[string]string{}
+	for _, l := range cfg.Libraries {
+		libs[l.Name] = l.Path
+	}
+	ids, err := st.SyncLibraries(ctx, libs)
+	if err != nil {
+		return fmt.Errorf("libraries: %w", err)
+	}
+	var roots []library.Root
+	for _, l := range cfg.Libraries {
+		roots = append(roots, library.Root{
+			ID: ids[l.Name], Name: l.Name, Path: l.Path, Writable: cfg.UploadsDir != "" && l.Name == config.UploadsLibrary,
+		})
+		if fi, err := os.Stat(l.Path); err != nil || !fi.IsDir() {
+			log.Warn("library folder is not available yet", "library", l.Name, "path", l.Path)
+		}
+	}
+	scanner := library.NewScanner(st, cfg.DataDir, roots, log, cfg.MissingGrace)
+	go scanner.Run(ctx, cfg.Watch, cfg.ScanInterval)
+
 	var web fs.FS
-	if dir := os.Getenv("MONTERREY_WEB_DIR"); dir != "" {
-		web = os.DirFS(dir)
+	if cfg.WebDir != "" {
+		web = os.DirFS(cfg.WebDir)
 	}
-
-	var pubs http.Handler
+	var spike http.Handler
 	if dir := os.Getenv("MONTERREY_SPIKE_LIBRARY"); dir != "" {
 		lib, err := rwpm.NewLibrary(dir)
 		if err != nil {
-			log.Error("spike library", "err", err)
-			os.Exit(1)
+			return fmt.Errorf("spike library: %w", err)
 		}
-		pubs = lib.Handler("/spike/pubs")
+		spike = lib.Handler("/spike/pubs")
 		log.Warn("serving dev-only spike library", "dir", dir)
 	}
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           httpapi.New(httpapi.Options{Logger: log, Web: web, Publications: pubs}),
+		Addr: cfg.Listen,
+		Handler: httpapi.New(httpapi.Options{
+			Logger: log, Store: st, Scanner: scanner, DataDir: cfg.DataDir, Web: web, Publications: spike,
+			PublicURL: cfg.PublicURL, AllowRegistration: cfg.AllowRegistration, SessionTTL: cfg.SessionTTL, Background: ctx,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", addr, "version", httpapi.Version)
+		log.Info("listening", "addr", cfg.Listen, "version", httpapi.Version, "libraries", len(roots))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("server failed", "err", err)
-			os.Exit(1)
+			errc <- err
 		}
 	}()
 
-	<-ctx.Done()
+	advertised := make(chan struct{})
+	if !cfg.Discovery {
+		close(advertised)
+	} else {
+		port, err := discovery.Port(cfg.Listen)
+		if err != nil {
+			return fmt.Errorf("MONTERREY_LISTEN: %w", err)
+		}
+		public := ""
+		if cfg.PublicURL != nil {
+			public = cfg.PublicURL.String()
+		}
+		go func() {
+			defer close(advertised)
+			discovery.Run(ctx, discovery.Options{
+				Name: cfg.Name, Port: port, Version: httpapi.Version, URL: public,
+			}, log, 30*time.Second)
+		}()
+	}
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("shutdown", "err", err)
+	err = srv.Shutdown(shutdownCtx)
+	select { // let the mDNS goodbye go out so apps drop the server at once
+	case <-advertised:
+	case <-time.After(2 * time.Second):
 	}
+	return err
+}
+
+// bootstrapAdmin creates the first admin from MONTERREY_ADMIN_USER/PASSWORD when the
+// server has no accounts yet, so it is usable without the web setup page. It never
+// changes an existing account. The operator chose the password explicitly, so the
+// minimum length that web setup enforces only warns here.
+func bootstrapAdmin(ctx context.Context, st *store.Store, username, password string, log *slog.Logger) error {
+	if err := auth.ValidateUsername(username); err != nil {
+		return err
+	}
+	if len(password) > 1024 {
+		return errors.New("MONTERREY_ADMIN_PASSWORD is too long")
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	u, err := st.CreateFirstAdmin(ctx, username, hash)
+	if errors.Is(err, store.ErrConflict) {
+		log.Info("admin from MONTERREY_ADMIN_USER not created: accounts already exist", "username", username)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	log.Info("first admin created from MONTERREY_ADMIN_USER", "username", u.Username)
+	if utf8.RuneCountInString(password) < auth.MinPasswordLen {
+		log.Warn("MONTERREY_ADMIN_PASSWORD is shorter than the usual minimum; anyone on the network who guesses it gets admin access",
+			"minimum", auth.MinPasswordLen)
+	}
+	return nil
 }
 
 func healthcheck(addr string) int {
@@ -86,19 +207,4 @@ func healthcheck(addr string) int {
 		return 1
 	}
 	return 0
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
-func logLevel() slog.Level {
-	var l slog.Level
-	if err := l.UnmarshalText([]byte(envOr("MONTERREY_LOG_LEVEL", "info"))); err != nil {
-		return slog.LevelInfo
-	}
-	return l
 }

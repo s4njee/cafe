@@ -15,7 +15,10 @@ JOBS=("${@:-actionlint tokens server web app docker}")
 read -r -a JOBS <<<"${JOBS[*]}"
 
 rm -rf "$WORK" && mkdir -p "$WORK/src"
-(cd "$ROOT" && git ls-files --cached --others --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C "$WORK/src")
+# Skip tracked files deleted in the working tree (git still lists them as cached).
+(cd "$ROOT" && git ls-files --cached --others --exclude-standard -z |
+  while IFS= read -r -d '' f; do [[ -e $f ]] && printf '%s\0' "$f"; done |
+  tar --null -T - -cf - | tar -xf - -C "$WORK/src")
 echo "clean checkout: $(find "$WORK/src" -type f | wc -l) files in $WORK/src"
 
 U="$(id -u):$(id -g)"

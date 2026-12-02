@@ -13,16 +13,26 @@ const _tokensPath = 'design/tokens.json';
 const _dartOut = 'app/lib/theme/tokens.g.dart';
 const _cssOut = 'web/src/styles/tokens.css';
 const _tsOut = 'web/src/styles/tokens.ts';
+const _readingPath = 'design/reading-settings.json';
+const _readingDartOut = 'app/lib/data/reading_defaults.g.dart';
+const _readingTsOut = 'web/src/reader/readingDefaults.ts';
+const _readingGoOut = 'server/internal/httpapi/reading_defaults.go';
 
 void main(List<String> args) {
   final check = args.contains('--check');
   final tokens = jsonDecode(File('$_root/$_tokensPath').readAsStringSync())
       as Map<String, dynamic>;
 
+  final reading = jsonDecode(File('$_root/$_readingPath').readAsStringSync())
+      as Map<String, dynamic>;
+
   final outputs = {
     _dartOut: _genDart(tokens),
     _cssOut: _genCss(tokens),
     _tsOut: _genTs(tokens),
+    _readingDartOut: _genReadingDart(reading),
+    _readingTsOut: _genReadingTs(reading),
+    _readingGoOut: _genReadingGo(reading),
   };
 
   var stale = false;
@@ -109,6 +119,7 @@ const _header = 'GENERATED from design/tokens.json by tools/gen_tokens.dart. Do 
 String _genDart(Map<String, dynamic> t) {
   final b = StringBuffer()
     ..writeln('// $_header')
+    ..writeln('// dart format off')
     ..writeln('// ignore_for_file: public_member_api_docs')
     ..writeln()
     ..writeln()
@@ -142,6 +153,18 @@ String _genDart(Map<String, dynamic> t) {
     b.writeln('  );');
   }
   b
+    ..writeln()
+    ..writeln('  /// Used when the OS asks for more contrast: small text at WCAG AA.');
+  final hc = t['highContrast'] is Map ? _obj(t['highContrast']) : <String, dynamic>{};
+  for (final MapEntry(key: name, value: over) in hc.entries) {
+    final o = _obj(over);
+    b.writeln('  static final ${name}HighContrast = $name.copyWith(${o.entries.map((e) => '${e.key}: ${_dartColor(e.value as String)}').join(', ')});');
+  }
+  b
+    ..writeln()
+    ..writeln('  PaperColors copyWith({${colorKeys.map((k) => 'Color? $k').join(', ')}}) => PaperColors(')
+    ..writeln(colorKeys.map((k) => '        $k: $k ?? this.$k,').join('\n'))
+    ..writeln('      );')
     ..writeln()
     ..writeln('  static PaperColors lerp(PaperColors a, PaperColors b, double t) => PaperColors(')
     ..writeln(colorKeys.map((k) => '        $k: Color.lerp(a.$k, b.$k, t)!,').join('\n'))
@@ -404,6 +427,29 @@ String _genCss(Map<String, dynamic> t) {
     ..writeln('}')
     ..writeln();
 
+  // More contrast: small-text colours at WCAG AA (explicit and system themes).
+  final hcCss = t['highContrast'] is Map ? _obj(t['highContrast']) : <String, dynamic>{};
+  if (hcCss.isNotEmpty) {
+    String vars(String theme, String indent) => _obj(hcCss[theme] ?? {}).entries
+        .map((e) => '$indent--color-${_kebab(e.key)}: ${_cssColor(e.value as String)};')
+        .join('\n');
+    b
+      ..writeln('@media (prefers-contrast: more) {')
+      ..writeln('  :root,\n  [data-theme="paper"] {')
+      ..writeln(vars('paper', '    '))
+      ..writeln('  }')
+      ..writeln('  [data-theme="paper-night"] {')
+      ..writeln(vars('paperNight', '    '))
+      ..writeln('  }')
+      ..writeln('}')
+      ..writeln('@media (prefers-contrast: more) and (prefers-color-scheme: dark) {')
+      ..writeln('  :root:not([data-theme]) {')
+      ..writeln(vars('paperNight', '    '))
+      ..writeln('  }')
+      ..writeln('}')
+      ..writeln();
+  }
+
   // Text utility classes.
   for (final MapEntry(key: name, value: raw) in _obj(t['text']).entries) {
     final s = raw as Map;
@@ -445,5 +491,165 @@ String _genTs(Map<String, dynamic> t) {
     ..writeln('} as const')
     ..writeln()
     ..writeln('export type ReaderThemeName = keyof typeof readerThemes');
+  return b.toString();
+}
+
+// ---------------------------------------------------------------------------
+// Reading settings (backlog R2.6): one definition for the app, web and server.
+
+const _readingHeader =
+    'GENERATED from design/reading-settings.json by tools/gen_tokens.dart. Do not edit.';
+
+String _lit(Object? v, {bool dart = false}) => switch (v) {
+  String s => "'$s'",
+  bool b => '$b',
+  num n => dart ? _dartDouble(n) : _num(n),
+  _ => throw ArgumentError('unsupported value $v'),
+};
+
+String _list(List<dynamic> xs, {bool dart = false}) =>
+    xs.map((x) => _lit(x, dart: dart)).join(', ');
+
+String _genReadingDart(Map<String, dynamic> r) {
+  final size = _obj(r['textSize']);
+  final defaults = _obj(r['defaults']);
+  final choices = _obj(r['choices']);
+  final ranges = _obj(r['ranges']);
+  final v1 = _obj(r['v1']);
+  final b = StringBuffer()
+    ..writeln('// $_readingHeader')
+    ..writeln('// dart format off')
+    ..writeln()
+    ..writeln('/// Reading settings defaults, choices and ranges shared with the web reader')
+    ..writeln('/// and the server (design/reading-settings.json).')
+    ..writeln('abstract final class ReadingDefaults {')
+    ..writeln('  /// Settings format: v2 stores only the values a reader chose.')
+    ..writeln('  static const version = ${r['version']};')
+    ..writeln()
+    ..writeln('  /// Body text size per step, in px at the OS default (16 px = 1.0).')
+    ..writeln('  static const textSizePx = <double>[${_list(size['px'] as List, dart: true)}];')
+    ..writeln('  static const basePx = ${_dartDouble(size['basePx'] as num)};')
+    ..writeln('  static const designPx = ${_dartDouble(size['designPx'] as num)};')
+    ..writeln()
+    ..writeln('  /// Target characters per line for each margin choice.')
+    ..writeln('  static const marginChars = <String, int>{');
+  for (final MapEntry(key: k, value: v) in _obj(r['margins']).entries) {
+    if (k.startsWith(r'$')) continue;
+    b.writeln("    '$k': $v,");
+  }
+  b
+    ..writeln('  };')
+    ..writeln();
+  for (final MapEntry(key: k, value: v) in defaults.entries) {
+    b.writeln('  static const $k = ${_lit(v, dart: true)};');
+  }
+  b.writeln();
+  for (final MapEntry(key: k, value: v) in choices.entries) {
+    b.writeln('  static const ${k}Choices = <String>[${_list(v as List)}];');
+  }
+  b.writeln();
+  for (final MapEntry(key: k, value: v) in ranges.entries) {
+    final range = v as List;
+    b
+      ..writeln('  static const ${k}Min = ${_dartDouble(range[0] as num)};')
+      ..writeln('  static const ${k}Max = ${_dartDouble(range[1] as num)};');
+  }
+  b
+    ..writeln()
+    ..writeln('  /// The M5 (v1) format, for migrating stored settings.')
+    ..writeln('  static const v1Defaults = <String, Object>{');
+  for (final MapEntry(key: k, value: v) in _obj(v1['defaults']).entries) {
+    b.writeln("    '$k': ${_lit(v, dart: v is num && v != v.roundToDouble())},");
+  }
+  b
+    ..writeln('  };')
+    ..writeln('  static const v1TextScales = <double>[${_list(v1['textScales'] as List, dart: true)}];')
+    ..writeln('  static const v1Margins = <String>[${_list(v1['margins'] as List)}];')
+    ..writeln('}');
+  return b.toString();
+}
+
+String _genReadingTs(Map<String, dynamic> r) {
+  final size = _obj(r['textSize']);
+  final v1 = _obj(r['v1']);
+  String obj(Map<String, dynamic> m) => '{ ${[
+    for (final MapEntry(key: k, value: v) in m.entries)
+      if (!k.startsWith(r'$')) '$k: ${v is List ? '[${_list(v)}]' : _lit(v)}',
+  ].join(', ')} }';
+  final b = StringBuffer()
+    ..writeln('// $_readingHeader')
+    ..writeln()
+    ..writeln('/** Settings format: v2 stores only the values a reader chose. */')
+    ..writeln('export const readingVersion = ${r['version']}')
+    ..writeln('/** Body text size per step, in px at the browser default (16 px = 1.0). */')
+    ..writeln('export const textSizePx = [${_list(size['px'] as List)}] as const')
+    ..writeln('export const basePx = ${_num(size['basePx'] as num)}')
+    ..writeln('export const designPx = ${_num(size['designPx'] as num)}')
+    ..writeln('/** Target characters per line for each margin choice. */')
+    ..writeln('export const marginChars = ${obj(_obj(r['margins']))} as const')
+    ..writeln('export const readingDefaults = ${obj(_obj(r['defaults']))} as const')
+    ..writeln('export const readingChoices = ${obj(_obj(r['choices']))} as const')
+    ..writeln('export const readingRanges = ${obj(_obj(r['ranges']))} as const')
+    ..writeln('/** The M5 (v1) format, for migrating stored settings. */')
+    ..writeln('export const v1 = {')
+    ..writeln('  defaults: ${obj(_obj(v1['defaults']))},')
+    ..writeln('  textScales: [${_list(v1['textScales'] as List)}],')
+    ..writeln('  margins: [${_list(v1['margins'] as List)}],')
+    ..writeln('} as const');
+  return b.toString();
+}
+
+String _genReadingGo(Map<String, dynamic> r) {
+  final size = _obj(r['textSize']);
+  final defaults = _obj(r['defaults']);
+  final choices = _obj(r['choices']);
+  final ranges = _obj(r['ranges']);
+  final v1 = _obj(r['v1']);
+  String goLit(Object? v) => switch (v) {
+    String s => '"$s"',
+    bool b => '$b',
+    int n => '$n',
+    num n => _num(n),
+    _ => throw ArgumentError('unsupported value $v'),
+  };
+  String goFloat(num n) => n == n.roundToDouble() ? '${n.toInt()}.0' : _num(n);
+  final b = StringBuffer()
+    ..writeln('// Code generated from design/reading-settings.json by tools/gen_tokens.dart. DO NOT EDIT.')
+    ..writeln()
+    ..writeln('package httpapi')
+    ..writeln()
+    ..writeln('// readingVersion is the settings format: v2 stores only the values a reader chose.')
+    ..writeln('const readingVersion = ${r['version']}')
+    ..writeln()
+    ..writeln('// textSizePx is the body text size per step, in px at the default 16 px.')
+    ..writeln('var textSizePx = []float64{${(size['px'] as List).map((x) => goFloat(x as num)).join(', ')}}')
+    ..writeln()
+    ..writeln('// marginChoices maps each margin choice to its target characters per line.')
+    ..writeln('var marginChoices = map[string]int{${[
+      for (final MapEntry(key: k, value: v) in _obj(r['margins']).entries)
+        if (!k.startsWith(r'$')) '"$k": $v',
+    ].join(', ')}}')
+    ..writeln()
+    ..writeln('// readingDefaults are the values used for any setting a reader never chose.')
+    ..writeln('var readingDefaults = map[string]any{${[
+      for (final MapEntry(key: k, value: v) in defaults.entries) '"$k": ${v is num ? goFloat(v) : goLit(v)}',
+    ].join(', ')}}')
+    ..writeln();
+  for (final MapEntry(key: k, value: v) in choices.entries) {
+    b.writeln('var ${k}Choices = []string{${(v as List).map(goLit).join(', ')}}');
+  }
+  b.writeln();
+  for (final MapEntry(key: k, value: v) in ranges.entries) {
+    final range = v as List;
+    b.writeln('var ${k}Range = [2]float64{${goFloat(range[0] as num)}, ${goFloat(range[1] as num)}}');
+  }
+  b
+    ..writeln()
+    ..writeln('// v1Defaults, v1TextScales and v1Margins describe the M5 format, for migration.')
+    ..writeln('var v1Defaults = map[string]any{${[
+      for (final MapEntry(key: k, value: v) in _obj(v1['defaults']).entries) '"$k": ${v is num ? goFloat(v) : goLit(v)}',
+    ].join(', ')}}')
+    ..writeln('var v1TextScales = []float64{${(v1['textScales'] as List).map((x) => goFloat(x as num)).join(', ')}}')
+    ..writeln('var v1Margins = []string{${(v1['margins'] as List).map(goLit).join(', ')}}');
   return b.toString();
 }

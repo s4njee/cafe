@@ -1,0 +1,287 @@
+package library
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"monterrey/server/internal/store"
+)
+
+func sampleDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, _ := runtime.Caller(0)
+	dir := filepath.Join(filepath.Dir(file), "../../../tools/sample-library/books")
+	if _, err := os.Stat(dir); err != nil {
+		t.Skip("sample library not built; run `make sample-library`")
+	}
+	return dir
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+}
+
+type fixture struct {
+	st      *store.Store
+	sc      *Scanner
+	libID   int64
+	libDir  string
+	dataDir string
+}
+
+func newFixture(t *testing.T, files map[string]string) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	samples := sampleDir(t)
+	libDir, dataDir := t.TempDir(), t.TempDir()
+	for dst, src := range files {
+		copyFile(t, filepath.Join(samples, src), filepath.Join(libDir, dst))
+	}
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ids, err := st.SyncLibraries(ctx, map[string]string{"Test": libDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sc := NewScanner(st, dataDir, []Root{{ID: ids["Test"], Name: "Test", Path: libDir}}, log, 24*time.Hour)
+	return &fixture{st: st, sc: sc, libID: ids["Test"], libDir: libDir, dataDir: dataDir}
+}
+
+func (f *fixture) books(t *testing.T) map[string]store.BookWithState {
+	t.Helper()
+	u, err := f.st.UserByName(context.Background(), "tester")
+	if err != nil {
+		u, _ = f.st.CreateUser(context.Background(), "tester", "x", true)
+	}
+	res, err := f.st.ListBooks(context.Background(), store.ListOptions{UserID: u.ID, Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]store.BookWithState{}
+	for _, b := range res.Books {
+		out[b.RelPath] = b
+	}
+	return out
+}
+
+func TestScanExtractsMetadata(t *testing.T) {
+	f := newFixture(t, map[string]string{
+		"Eliot/Middlemarch.epub":             "Books/george-eliot_middlemarch.epub",
+		"The Age of Innocence.epub":          "Books/edith-wharton_the-age-of-innocence.epub",
+		"Fixtures/epub2.epub":                "Books/Fixtures/epub2-ncx-only.epub",
+		"Fixtures/rtl.epub":                  "Books/Fixtures/rtl-arabic.epub",
+		"Fixtures/no-cover.epub":             "Books/Fixtures/no-cover.epub",
+		"Fixtures/corrupt.epub":              "Books/Fixtures/corrupt.epub",
+		"Comics/Sample Series 001.cbz":       "Comics/Sample Series/Sample Series 001.cbz",
+		"Comics/Sample Series/Sample 002.cbz": "Comics/Sample Series/Sample Series 002.cbz",
+		"Comics/manga.cbz":                   "Comics/manga-rtl.cbz",
+	})
+	ctx := context.Background()
+	stats, err := f.sc.Scan(ctx, f.libID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Seen != 9 || stats.Saved != 8 || stats.Failed != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	books := f.books(t)
+
+	mm := books["Eliot/Middlemarch.epub"]
+	if mm.Title != "Middlemarch" || len(mm.Authors) != 1 || mm.Authors[0].Name != "George Eliot" || mm.SortAuthor != "Eliot, George" {
+		t.Errorf("middlemarch metadata: %q %+v %q", mm.Title, mm.Authors, mm.SortAuthor)
+	}
+	if mm.PageCount < 800 || mm.WordCount < 300_000 || len(mm.Spine) < 90 || len(mm.TOC) == 0 || !mm.HasCover || mm.Description == "" {
+		t.Errorf("middlemarch details: pages %d words %d spine %d toc %d cover %v", mm.PageCount, mm.WordCount, len(mm.Spine), len(mm.TOC), mm.HasCover)
+	}
+	if _, err := os.Stat(CoverPath(f.dataDir, mm.ID, "sm")); err != nil {
+		t.Errorf("cover thumbnail missing: %v", err)
+	}
+	// Standard Ebooks supplies "Age of Innocence, The"; without one we drop the article.
+	if aoi := books["The Age of Innocence.epub"]; !strings.HasPrefix(aoi.SortTitle, "Age of Innocence") {
+		t.Errorf("sort title = %q", aoi.SortTitle)
+	}
+	if e2 := books["Fixtures/epub2.epub"]; e2.Series != "Fixtures" || e2.SeriesIndex == nil || *e2.SeriesIndex != 2 || len(e2.TOC) != 3 {
+		t.Errorf("epub2: series %q %v toc %d", e2.Series, e2.SeriesIndex, len(e2.TOC))
+	}
+	if rtl := books["Fixtures/rtl.epub"]; rtl.ReadingDirection != "rtl" || rtl.Language != "ar" {
+		t.Errorf("rtl: %q %q", rtl.ReadingDirection, rtl.Language)
+	}
+	if nc := books["Fixtures/no-cover.epub"]; nc.HasCover {
+		t.Error("no-cover.epub has a cover")
+	}
+
+	c1 := books["Comics/Sample Series 001.cbz"]
+	if c1.Format != "cbz" || c1.Title != "Sample Series #1: The First One" || c1.PageCount != 8 || !c1.Pages[4].Spread || !c1.HasCover {
+		t.Errorf("cbz 001: %q pages %d cover %v", c1.Title, c1.PageCount, c1.HasCover)
+	}
+	if c2 := books["Comics/Sample Series/Sample 002.cbz"]; c2.Series != "Sample" || c2.PageCount != 5 {
+		t.Errorf("cbz 002 (filename guess): series %q pages %d", c2.Series, c2.PageCount)
+	}
+	if m := books["Comics/manga.cbz"]; m.ReadingDirection != "rtl" {
+		t.Errorf("manga direction %q", m.ReadingDirection)
+	}
+
+	errs, _ := f.st.ScanErrors(ctx)
+	if len(errs) != 1 || errs[0].Path != "Fixtures/corrupt.epub" {
+		t.Errorf("scan errors = %+v", errs)
+	}
+
+	// Second scan: everything unchanged, nothing re-parsed.
+	again, _ := f.sc.Scan(ctx, f.libID)
+	if again.Saved != 0 || again.Unchanged != 9 || again.Failed != 0 {
+		t.Errorf("rescan = %+v", again)
+	}
+}
+
+func TestMoveKeepsIdentityAndMissingIsNotDeleted(t *testing.T) {
+	f := newFixture(t, map[string]string{"a/Persuasion.epub": "Books/jane-austen_persuasion.epub"})
+	ctx := context.Background()
+	if _, err := f.sc.Scan(ctx, f.libID); err != nil {
+		t.Fatal(err)
+	}
+	before := f.books(t)["a/Persuasion.epub"]
+
+	// Move the file: same content, new folder.
+	if err := os.MkdirAll(filepath.Join(f.libDir, "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(f.libDir, "a/Persuasion.epub"), filepath.Join(f.libDir, "b/Persuasion.epub")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sc.Scan(ctx, f.libID); err != nil {
+		t.Fatal(err)
+	}
+	after := f.books(t)
+	if len(after) != 1 || after["b/Persuasion.epub"].ID != before.ID {
+		t.Fatalf("move: before %s, after %+v", before.ID, after)
+	}
+
+	// Unmounted root: scan errors out and nothing is marked missing.
+	hidden := f.libDir + ".away"
+	if err := os.Rename(f.libDir, hidden); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sc.Scan(ctx, f.libID); err == nil {
+		t.Fatal("expected an error for an unavailable root")
+	}
+	if len(f.books(t)) != 1 {
+		t.Fatal("books disappeared while the root was unavailable")
+	}
+	_ = os.Rename(hidden, f.libDir)
+
+	// Deleted file: marked missing (hidden from lists) but kept in the store.
+	_ = os.Remove(filepath.Join(f.libDir, "b/Persuasion.epub"))
+	st, _ := f.sc.Scan(ctx, f.libID)
+	if st.Missing != 1 || len(f.books(t)) != 0 {
+		t.Fatalf("missing: %+v", st)
+	}
+	if b, err := f.st.Book(ctx, before.ID); err != nil || b.MissingSince == nil {
+		t.Fatalf("missing book should be kept: %v", err)
+	}
+}
+
+func TestWatcherPicksUpNewBooks(t *testing.T) {
+	f := newFixture(t, nil)
+	Debounce = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.sc.Run(ctx, true, 0)
+	time.Sleep(300 * time.Millisecond) // initial scan + watches
+
+	copyFile(t, filepath.Join(sampleDir(t), "Books/willa-cather_my-antonia.epub"), filepath.Join(f.libDir, "new/My Antonia.epub"))
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := f.books(t)["new/My Antonia.epub"]; ok {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("new book not picked up within 10s")
+}
+
+func TestSortTitle(t *testing.T) {
+	if got := SortTitle("The Age of Innocence"); got != "Age of Innocence" {
+		t.Errorf("SortTitle = %q", got)
+	}
+}
+
+func TestPlainTextAndWords(t *testing.T) {
+	if got := plainText("<p>One &amp; two</p><p>Three<br/>four</p>"); got != "One & two\n\nThree\nfour" {
+		t.Errorf("plainText = %q", got)
+	}
+	if n := countWords("<html><head><title>x y z</title></head><body><p>Hello, world. 你好</p></body></html>"); n != 4 {
+		t.Errorf("countWords = %d", n)
+	}
+}
+
+// Contents entries pointing at #sections inside one chapter file record where each
+// section is, and books stored by an older extraction get it on the next scan.
+func TestSectionsInsideOneFile(t *testing.T) {
+	f := newFixture(t, map[string]string{"sections.epub": "Books/Fixtures/sections-one-file.epub"})
+	ctx := context.Background()
+	if _, err := f.sc.Scan(ctx, f.libID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		b := f.books(t)["sections.epub"]
+		if len(b.TOC) != 2 || len(b.TOC[0].Children) != 3 {
+			t.Fatalf("%s: toc = %+v", when, b.TOC)
+		}
+		s := b.TOC[0].Children
+		if !(s[0].Progression > 0 && s[0].Progression < s[1].Progression && s[1].Progression < s[2].Progression && s[2].Progression < 1) {
+			t.Fatalf("%s: section progressions %v %v %v", when, s[0].Progression, s[1].Progression, s[2].Progression)
+		}
+		// Three equal sections: each starts about a third further into the file.
+		if s[1].Progression < 0.25 || s[1].Progression > 0.45 || s[2].Progression < 0.6 || s[2].Progression > 0.8 {
+			t.Fatalf("%s: sections at %v %v %v", when, s[0].Progression, s[1].Progression, s[2].Progression)
+		}
+		if b.TOC[0].Progression != 0 || b.TOC[1].Progression != 0 {
+			t.Fatalf("%s: whole-file entries should start at 0: %+v", when, b.TOC)
+		}
+	}
+	check("first scan")
+
+	// A book saved by extraction version 1 (before fragments were placed) is
+	// re-extracted even though the file hasn't changed, then left alone.
+	if _, err := f.st.DB.ExecContext(ctx, `UPDATE books SET extract_version = 1,
+		toc = '[{"title":"1 Introduction","href":"OEBPS/ch1.xhtml"}]'`); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := f.sc.Scan(ctx, f.libID)
+	if err != nil || stats.Saved != 1 || stats.Unchanged != 0 {
+		t.Fatalf("rescan of an old extraction: %+v %v", stats, err)
+	}
+	check("after re-extraction")
+	stats, err = f.sc.Scan(ctx, f.libID)
+	if err != nil || stats.Saved != 0 || stats.Unchanged != 1 {
+		t.Fatalf("third scan should skip it: %+v %v", stats, err)
+	}
+}

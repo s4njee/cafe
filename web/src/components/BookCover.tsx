@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import styles from './BookCover.module.css'
 
 import { placeholderColors } from './placeholderColors'
@@ -15,6 +16,7 @@ export function BookCover({
   src?: string
   size?: Size
 }) {
+  const [failedSource, setFailedSource] = useState<string>()
   const [bg, fg] = placeholderColors(title)
   return (
     <div
@@ -23,8 +25,9 @@ export function BookCover({
       role="img"
       aria-label={author ? `Cover of ${title} by ${author}` : `Cover of ${title}`}
     >
-      {src ? (
-        <img className={styles.art} src={src} alt="" loading="lazy" />
+      {src && failedSource !== src ? (
+        <img className={styles.art} src={src} alt="" loading={size === 'grid' ? 'lazy' : 'eager'}
+          onError={() => setFailedSource(src)} />
       ) : (
         <>
           <div className={styles.title}>{title}</div>

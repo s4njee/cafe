@@ -71,6 +71,29 @@ app-goldens: ## Re-record golden images after an intended visual change
 app-run: ## Run the app on a connected device/emulator
 	cd app && flutter run
 
+# --- running the server (Docker Compose) ------------------------------------------
+.PHONY: up down logs deploy-server deploy-ios deploy-status
+up: ## Build and start the server with Docker Compose (needs .env; see .env.example)
+	@test -f .env || { echo "Create .env first: cp .env.example .env and set BOOKS_DIR"; exit 1; }
+	@mkdir -p data # created here so it is owned by you, not root
+	docker compose up -d --build
+	@echo "Monterrey is starting on the port set by MONTERREY_PORT in .env (default 8080)"
+
+down: ## Stop the server
+	docker compose down
+
+logs: ## Follow server logs
+	docker compose logs -f
+
+deploy-server: ## Build, start and health-check the server (see deploy.md)
+	tools/deploy.sh server
+
+deploy-ios: ## Build on the Mac and install on the iOS device in deploy.env (see deploy.md)
+	tools/deploy.sh ios
+
+deploy-status: ## Server URL, health, setup state and last scan
+	tools/deploy.sh status
+
 # --- everything -----------------------------------------------------------------
 .PHONY: test lint build docker-build ci-local
 ci-local: ## Run the CI workflow's jobs locally in clean containers

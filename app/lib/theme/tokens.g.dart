@@ -1,4 +1,5 @@
 // GENERATED from design/tokens.json by tools/gen_tokens.dart. Do not edit.
+// dart format off
 // ignore_for_file: public_member_api_docs
 
 
@@ -79,29 +80,58 @@ class PaperColors {
     glow: Color(0x00B4532A),
   );
   static const paperNight = PaperColors(
-    bg: Color(0xFF1E1611),
-    surface: Color(0xFF2A1F17),
+    bg: Color(0xFF110C09),
+    surface: Color(0xFF1B1410),
     ink: Color(0xFFECDCC0),
     textBody: Color(0xFFD9C4A0),
     textSecondary: Color(0xFFA08A6C),
     textTertiary: Color(0xFF8A7458),
     textFaint: Color(0xFF6E5C46),
-    line: Color(0xFF3A2C21),
+    line: Color(0xFF2A2019),
     lineStrong: Color(0x2EECDCC0),
-    lineButton: Color(0xFF4A3A2C),
-    track: Color(0xFF3E2F23),
+    lineButton: Color(0xFF3A2D22),
+    track: Color(0xFF2E2319),
     accent: Color(0xFFE0A04A),
     onAccent: Color(0xFF22170E),
     progressSoft: Color(0xFFC98A3E),
     highlight: Color(0x3DE0A04A),
     dropCap: Color(0xFFC9A46C),
-    sheet: Color(0xFF2E231B),
+    sheet: Color(0xFF1E1712),
     sheetBorder: Color(0x14ECDCC0),
     handle: Color(0x33ECDCC0),
     fillSubtle: Color(0x0FECDCC0),
     accentSoft: Color(0x29E0A04A),
     glow: Color(0x33E0A04A),
   );
+
+  /// Used when the OS asks for more contrast: small text at WCAG AA.
+  static final paperHighContrast = paper.copyWith(textSecondary: Color(0xFF76614F), textTertiary: Color(0xFF746150), textFaint: Color(0xFF73614F), accent: Color(0xFFA24B26));
+  static final paperNightHighContrast = paperNight.copyWith(textTertiary: Color(0xFF9C876B), textFaint: Color(0xFF99886F));
+
+  PaperColors copyWith({Color? bg, Color? surface, Color? ink, Color? textBody, Color? textSecondary, Color? textTertiary, Color? textFaint, Color? line, Color? lineStrong, Color? lineButton, Color? track, Color? accent, Color? onAccent, Color? progressSoft, Color? highlight, Color? dropCap, Color? sheet, Color? sheetBorder, Color? handle, Color? fillSubtle, Color? accentSoft, Color? glow}) => PaperColors(
+        bg: bg ?? this.bg,
+        surface: surface ?? this.surface,
+        ink: ink ?? this.ink,
+        textBody: textBody ?? this.textBody,
+        textSecondary: textSecondary ?? this.textSecondary,
+        textTertiary: textTertiary ?? this.textTertiary,
+        textFaint: textFaint ?? this.textFaint,
+        line: line ?? this.line,
+        lineStrong: lineStrong ?? this.lineStrong,
+        lineButton: lineButton ?? this.lineButton,
+        track: track ?? this.track,
+        accent: accent ?? this.accent,
+        onAccent: onAccent ?? this.onAccent,
+        progressSoft: progressSoft ?? this.progressSoft,
+        highlight: highlight ?? this.highlight,
+        dropCap: dropCap ?? this.dropCap,
+        sheet: sheet ?? this.sheet,
+        sheetBorder: sheetBorder ?? this.sheetBorder,
+        handle: handle ?? this.handle,
+        fillSubtle: fillSubtle ?? this.fillSubtle,
+        accentSoft: accentSoft ?? this.accentSoft,
+        glow: glow ?? this.glow,
+      );
 
   static PaperColors lerp(PaperColors a, PaperColors b, double t) => PaperColors(
         bg: Color.lerp(a.bg, b.bg, t)!,
@@ -134,7 +164,7 @@ enum ReaderPageTheme {
   paper('Paper', Color(0xFFF5EEE1), Color(0xFF3B2A1E), isDark: false),
   sepia('Sepia', Color(0xFFE6D2AE), Color(0xFF4A2F1C), isDark: false),
   dusk('Dusk', Color(0xFF4A3A30), Color(0xFFE9D6B6), isDark: true),
-  night('Night', Color(0xFF1E1611), Color(0xFFECDCC0), isDark: true);
+  night('Night', Color(0xFF110C09), Color(0xFFECDCC0), isDark: true);
 
   const ReaderPageTheme(this.label, this.bg, this.ink, {required this.isDark});
   final String label;

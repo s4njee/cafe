@@ -1,0 +1,240 @@
+# Deploying Monterrey
+
+Monterrey runs in two places:
+
+- **The server** runs in Docker on this Linux machine. It serves the library, the API and the
+  web reader (open it in any browser on the LAN).
+- **The iOS app** is built on a Mac and installed on an iPad or iPhone. Linux can't build iOS apps,
+  so `tools/deploy.sh` copies the app to the Mac over SSH, builds it there with Xcode, and
+  installs it on a device connected to the Mac.
+
+```bash
+tools/deploy.sh server    # build and (re)start the server, wait until it is healthy
+tools/deploy.sh ios       # build on the Mac and install on the device in deploy.env
+tools/deploy.sh all       # both
+tools/deploy.sh status    # server URL, health, setup state and last library scan
+tools/deploy.sh devices   # devices connected to the Mac, and your Apple signing teams
+```
+
+There are also `make deploy-server`, `make deploy-ios` and `make deploy-status` aliases.
+
+## Current setup
+
+| | |
+|---|---|
+| Server | <http://192.168.50.4:8080>, Docker Compose project `monterrey`, restarts automatically |
+| Admin | `root`, created on first start from `MONTERREY_ADMIN_USER`/`MONTERREY_ADMIN_PASSWORD` in `.env` |
+| Discovery | Advertised on the LAN as **"Monterrey on freya"** (`_monterrey._tcp`, host `monterrey-freya.local`) |
+| Books | `/mnt/raid6/ebooks` as the library "Library", and `~/ebooks` as "Home ebooks", both mounted read-only |
+| Data | `./data` (SQLite database, covers, cache) |
+| Mac | `192.168.50.248`, which builds and installs the app on the iPad Air (M2) |
+
+The server indexes **EPUB and CBZ** files only. Everything else in the books folder is
+ignored, including the piano scores and other PDFs, audiobooks and CBR comics. A book that
+is in both folders appears twice, once in each library.
+
+## Server
+
+### One-time setup
+
+1. Create `.env` from the example and set at least `BOOKS_DIR`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   `MONTERREY_LIBRARIES=Library=/books` makes the whole folder one library. Use
+   `Books=/books/Books,Comics=/books/Comics` to split it by subfolder. `MONTERREY_UID`/`GID`
+   must be able to read `BOOKS_DIR`. All options are described in `.env.example`.
+
+   **More folders.** To serve folders from elsewhere on the machine (here `~/ebooks`), mount them
+   in `compose.override.yaml` (gitignored; Docker Compose merges it automatically) and give each
+   one a library name in `.env`:
+
+   ```bash
+   cp compose.override.example.yaml compose.override.yaml   # then edit the path
+   ```
+
+   ```yaml
+   # compose.override.yaml
+   services:
+     monterrey:
+       volumes:
+         - /home/sanjee/ebooks:/ebooks:ro
+   ```
+
+   ```bash
+   # .env
+   MONTERREY_LIBRARIES=Library=/books,Home ebooks=/ebooks
+   ```
+
+   `tools/deploy.sh server` checks that every mounted folder exists before it starts the
+   server, and `tools/deploy.sh status` shows the book count for each library.
+
+2. Start it:
+
+   ```bash
+   tools/deploy.sh server
+   ```
+
+3. Open the URL it prints (the machine's LAN address, e.g. `http://192.168.50.4:8080`) and
+   create the admin account. That account is also used to sign in from the app. You can add more
+   readers in **Admin → Readers**.
+
+   Or skip the setup page: set `MONTERREY_ADMIN_USER` and `MONTERREY_ADMIN_PASSWORD` in `.env`, and
+   the server creates that admin on startup while it has no accounts. It never changes an existing
+   account, so editing these values later does nothing. Setup through the web page requires at
+   least 10 characters. A shorter password set here is accepted, because you chose it explicitly,
+   but the server logs a warning. Anyone on your network who guesses it gets admin access.
+
+   To change a password later, use **Admin → Password** (or **Account → Password**) on the
+   web, or **Settings → Change password** in the app. A new password needs at least 10
+   characters. Changing it signs out your other devices and browsers, but the one you used
+   stays signed in.
+
+### Updating
+
+After pulling new code, run `tools/deploy.sh server` again. It rebuilds the image and
+recreates the container. The database is migrated on start, and reading state stays in `./data`.
+
+### Discovery on the network
+
+The server announces itself over mDNS/Bonjour as a `_monterrey._tcp` service, so the
+app's connect screen lists it under **On this network** and nobody has to type an
+address. Settings in `.env`:
+
+- `MONTERREY_NAME`: the name apps show. The default is "Monterrey on <hostname>".
+- `MONTERREY_DISCOVERY=false`: stop advertising. You can still connect by address.
+
+The container uses **host networking** (`network_mode: host` in `compose.yaml`), because
+multicast can't leave Docker's default bridge network. As a result, `MONTERREY_PORT` is the
+port the server listens on directly, not a port mapping. The advertisement only covers real
+LAN interfaces (not Docker, VPN or VM bridges). It's renewed when the machine's address
+changes, and withdrawn when the server stops.
+
+To check it from another machine:
+
+```bash
+avahi-browse -rt _monterrey._tcp          # Linux
+dns-sd -B _monterrey._tcp                 # macOS
+```
+
+### Day to day
+
+```bash
+tools/deploy.sh status    # is it up, is setup done, how many books did the last scan index
+make logs                 # follow the server log
+make down                 # stop it (it otherwise restarts with Docker)
+```
+
+New, changed and removed books are picked up within seconds, and a full rescan runs every
+`MONTERREY_SCAN_INTERVAL` (6 h). **Admin → Libraries** shows unreadable files and has
+**Rescan now**.
+
+### Backups
+
+Everything worth keeping is in `./data/monterrey.db` (users, reading positions,
+highlights, notes, collections). Covers and the cache are rebuilt on demand. To back up:
+
+```bash
+make down
+cp data/monterrey.db /mnt/raid6/backups/monterrey-$(date +%F).db
+tools/deploy.sh server
+```
+
+## iPad / iPhone
+
+### One-time Mac setup
+
+On the Mac (`192.168.50.248`):
+
+1. Install **Xcode**, **Flutter** (`brew install --cask flutter`) and **CocoaPods** (`brew install cocoapods`).
+2. Make Xcode the active toolchain. Flutter's build hooks need it, and the Command Line
+   Tools alone are not enough:
+
+   ```bash
+   sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+   ```
+
+3. In **Xcode → Settings → Accounts**, sign in with your Apple ID. A free account gives you
+   a "Personal Team", which is enough. `tools/deploy.sh devices` prints its team ID.
+4. Turn on **Remote Login** (System Settings → General → Sharing) and add this machine's SSH key
+   so `ssh you@mac true` works without a password:
+
+   ```bash
+   ssh-copy-id sanjee@192.168.50.248
+   ```
+
+### One-time device setup
+
+1. Connect the iPad to the Mac with a cable, unlock it and tap **Trust**. (After the first
+   pairing, Xcode can also reach it over Wi-Fi: in **Window → Devices and Simulators**, tick
+   **Connect via network**.)
+2. On the iPad, turn on **Settings → Privacy & Security → Developer Mode** and restart when
+   asked.
+
+### Configure and deploy
+
+1. Create `deploy.env` (gitignored) from the example:
+
+   ```bash
+   cp deploy.env.example deploy.env
+   tools/deploy.sh devices   # prints device UDIDs and team IDs to paste into deploy.env
+   ```
+
+2. Once, install the build agent, so builds don't ask for your Mac password:
+
+   ```bash
+   tools/deploy.sh ios-setup
+   ```
+
+   macOS keeps the login keychain (which holds the signing key and your Apple ID session) locked
+   for SSH logins, so a build over SSH would need your password every time. The agent is a
+   LaunchAgent (`dev.monterrey.deploy`) that runs in your desktop session on the Mac, where the
+   keychain is already unlocked. `tools/deploy.sh ios` drops a build request into
+   `~/.monterrey-deploy/queue` on the Mac. The agent builds, signs and installs, and the script
+   streams its log back. It works whenever you're logged in to the Mac, even with the screen
+   locked. Logs are kept in `~/.monterrey-deploy/logs` (the last 20 builds).
+
+3. Deploy:
+
+   ```bash
+   tools/deploy.sh ios
+   ```
+
+   It copies `app/` to the Mac, builds a release version, registers the device with your team if
+   it's new, installs the app and launches it. Without the agent, it falls back to building over
+   SSH and asks for your Mac password once, to unlock the keychain for that session.
+
+4. **First install only:** iOS refuses to open apps from an untrusted developer. On the iPad,
+   go to **Settings → General → VPN & Device Management**, tap your *Apple Development*
+   profile and **Trust** it.
+
+5. In the app, tap the server under **On this network** (iOS asks once for Local Network
+   access; allow it). If it isn't listed, type the address **without** `http://`, for example
+   `192.168.50.4:8080`.
+   Then sign in with your Monterrey account.
+
+### The 7-day limit
+
+Apps signed with a free Personal Team stop opening after **7 days**. Run
+`tools/deploy.sh ios` again to re-sign and reinstall. Downloads, positions and
+settings are kept, because the app updates in place. A paid Apple Developer account
+($99/year) makes the signature last a year. A free team can also have only **3 apps** installed on a device at
+once.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `errSecInternalComponent` while signing | The keychain was locked for the session doing the build. Set up the build agent (`tools/deploy.sh ios-setup`), or enter your Mac password when the SSH fallback asks. If a dialog appears on the Mac asking whether `codesign` may use the key, choose **Always Allow**. |
+| `The build agent did not pick up the request` | Nobody is logged in to the Mac's desktop (the agent runs in that session), or the agent isn't loaded: log in, or run `tools/deploy.sh ios-setup` again. Its own log is `~/.monterrey-deploy/agent.log` on the Mac. |
+| `Bad state: No element` in `objective_c` `build.dart` | Xcode is not the active toolchain. Run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` on the Mac. |
+| `This provisioning profile cannot be installed on this device` | The device isn't in the team's profile. The script's `xcodebuild … -allowProvisioningDeviceRegistration` fixes this. Make sure the device is connected and unlocked while it runs. |
+| `This device has reached the maximum number of installed apps using a free developer profile` | A free Personal Team can have at most 3 apps installed on a device. Delete one of the listed apps from the device (long-press → Remove App, or `xcrun devicectl device uninstall app --device <udid> <bundle-id>` on the Mac) and deploy again. |
+| `Device … is not connected` | Plug in and unlock the iPad, then check `tools/deploy.sh devices`. |
+| App won't open: "Untrusted Developer" | Trust the profile in **Settings → General → VPN & Device Management**. |
+| Server isn't listed under **On this network** | The device must be on the same network, and multicast must not be blocked (some guest or mesh Wi-Fi networks isolate clients). On iOS, check **Settings → Privacy & Security → Local Network → Monterrey**. Check from a computer with `avahi-browse -rt _monterrey._tcp`. You can always type the address instead. |
+| Port already in use after updating | With host networking, the server binds `MONTERREY_PORT` on the machine itself. Pick a free port in `.env` and redeploy. |
+| App can't reach the server | The iPad must be on the same network. Check `tools/deploy.sh status`, and that the address has the port (`:8080`). Plain `http://` works only for LAN IP addresses and `.local` names. Use `https://` for anything else. |
+| A book is missing | Only EPUB and CBZ are indexed. **Admin → Libraries** lists files that failed to open. |

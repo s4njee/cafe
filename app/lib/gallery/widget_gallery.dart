@@ -41,19 +41,28 @@ class _WidgetGalleryState extends State<WidgetGallery> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final compact = MediaQuery.sizeOf(context).width < PaperLayout.compactBreakpoint;
+    final compact =
+        MediaQuery.sizeOf(context).width < PaperLayout.compactBreakpoint;
     final gutter = compact ? 20.0 : PaperSpace.gutterPage;
 
     return Scaffold(
       body: SafeArea(
         child: ListView(
-          padding: EdgeInsets.symmetric(horizontal: gutter, vertical: PaperSpace.s28),
+          padding: EdgeInsets.symmetric(
+            horizontal: gutter,
+            vertical: PaperSpace.s28,
+          ),
           children: [
             // Library header
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Expanded(child: Text('Library', style: PaperText.screenTitle.copyWith(color: c.ink))),
+                Expanded(
+                  child: Text(
+                    'Library',
+                    style: PaperText.screenTitle.copyWith(color: c.ink),
+                  ),
+                ),
                 const CircleIconButton(icon: Icons.search, tooltip: 'Search'),
                 const SizedBox(width: PaperSpace.s10),
                 const Avatar(initial: 'A'),
@@ -61,7 +70,12 @@ class _WidgetGalleryState extends State<WidgetGallery> {
             ),
             const SizedBox(height: PaperSpace.s22),
             PaperTabs(
-              labels: const ['Reading', 'Want to read', 'Finished', 'Collections'],
+              labels: const [
+                'Reading',
+                'Want to read',
+                'Finished',
+                'Collections',
+              ],
               selected: _tab,
               onSelected: (i) => setState(() => _tab = i),
             ),
@@ -77,8 +91,16 @@ class _WidgetGalleryState extends State<WidgetGallery> {
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
               children: [
-                Expanded(child: Text('On your shelf', style: PaperText.sectionTitle.copyWith(color: c.ink))),
-                Text('Recent', style: PaperText.label.copyWith(color: c.textTertiary)),
+                Expanded(
+                  child: Text(
+                    'On your shelf',
+                    style: PaperText.sectionTitle.copyWith(color: c.ink),
+                  ),
+                ),
+                Text(
+                  'Recent',
+                  style: PaperText.label.copyWith(color: c.textTertiary),
+                ),
                 Icon(Icons.arrow_drop_down, size: 18, color: c.textTertiary),
               ],
             ),
@@ -88,7 +110,9 @@ class _WidgetGalleryState extends State<WidgetGallery> {
               child: GridView.count(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: compact ? PaperLayout.shelfColumnsPhone : PaperLayout.shelfColumnsTablet,
+                crossAxisCount: compact
+                    ? PaperLayout.shelfColumnsPhone
+                    : PaperLayout.shelfColumnsTablet,
                 crossAxisSpacing: PaperSpace.s24,
                 mainAxisSpacing: PaperSpace.s18,
                 childAspectRatio: 2 / 3.25,
@@ -96,9 +120,18 @@ class _WidgetGalleryState extends State<WidgetGallery> {
                   for (final (title, author, pct) in _shelf)
                     Column(
                       children: [
-                        Expanded(child: Center(child: BookCover(title: title, author: author))),
+                        Expanded(
+                          child: Center(
+                            child: BookCover(title: title, author: author),
+                          ),
+                        ),
                         const SizedBox(height: PaperSpace.s8),
-                        PaperProgressBar(value: pct, height: 3, trackColor: c.line, fillColor: c.progressSoft),
+                        PaperProgressBar(
+                          value: pct,
+                          height: 3,
+                          trackColor: c.line,
+                          fillColor: c.progressSoft,
+                        ),
                       ],
                     ),
                 ],
@@ -125,23 +158,47 @@ class _WidgetGalleryState extends State<WidgetGallery> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(softHyphenate('Middlemarch'), style: PaperText.detailTitle.copyWith(color: c.ink)),
+                      Text(
+                        softHyphenate('Middlemarch'),
+                        style: PaperText.detailTitle.copyWith(color: c.ink),
+                      ),
                       const SizedBox(height: PaperSpace.s10),
-                      Text('A Study of Provincial Life',
-                          style: PaperText.subtitle.copyWith(color: c.textSecondary)),
+                      Text(
+                        'A Study of Provincial Life',
+                        style: PaperText.subtitle.copyWith(
+                          color: c.textSecondary,
+                        ),
+                      ),
                       const SizedBox(height: PaperSpace.s10),
-                      Text('George Eliot · 1871', style: PaperText.meta.copyWith(color: c.textSecondary)),
+                      Text(
+                        'George Eliot · 1871',
+                        style: PaperText.meta.copyWith(color: c.textSecondary),
+                      ),
                       const SizedBox(height: PaperSpace.s18),
                       Wrap(
                         spacing: PaperSpace.s18,
                         runSpacing: PaperSpace.s8,
                         children: [
-                          for (final (v, l) in const [('880', 'pages'), ('14h 20m', 'left'), ('12', 'highlights')])
+                          for (final (v, l) in const [
+                            ('880', 'pages'),
+                            ('14h 20m', 'left'),
+                            ('12', 'highlights'),
+                          ])
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(v, style: PaperText.statValue.copyWith(color: c.ink)),
-                                Text(l, style: PaperText.caption.copyWith(color: c.textTertiary)),
+                                Text(
+                                  v,
+                                  style: PaperText.statValue.copyWith(
+                                    color: c.ink,
+                                  ),
+                                ),
+                                Text(
+                                  l,
+                                  style: PaperText.caption.copyWith(
+                                    color: c.textTertiary,
+                                  ),
+                                ),
                               ],
                             ),
                         ],
@@ -151,8 +208,14 @@ class _WidgetGalleryState extends State<WidgetGallery> {
                         spacing: PaperSpace.s10,
                         runSpacing: PaperSpace.s10,
                         children: [
-                          PillButton.primary(label: 'Continue · 34%', onPressed: () {}),
-                          PillButton.secondary(label: 'Notes', onPressed: () {}),
+                          PillButton.primary(
+                            label: 'Continue · 34%',
+                            onPressed: () {},
+                          ),
+                          PillButton.secondary(
+                            label: 'Notes',
+                            onPressed: () {},
+                          ),
                         ],
                       ),
                     ],
@@ -169,7 +232,8 @@ class _WidgetGalleryState extends State<WidgetGallery> {
             ),
             const SizedBox(height: PaperSpace.s30),
             const Eyebrow('Contents'),
-            for (final (title, status) in _contents) PaperListRow(title: title, trailing: status, onTap: () {}),
+            for (final (title, status) in _contents)
+              PaperListRow(title: title, trailing: status, onTap: () {}),
 
             const SizedBox(height: 48),
             const Eyebrow('Reading view'),
@@ -220,11 +284,15 @@ class _ReadingSample extends StatelessWidget {
                 alignment: PlaceholderAlignment.top,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6, right: 8),
-                  child: Text('L', style: PaperText.dropCap.copyWith(color: c.dropCap)),
+                  child: Text(
+                    'L',
+                    style: PaperText.dropCap.copyWith(color: c.dropCap),
+                  ),
                 ),
               ),
               const TextSpan(
-                text: 'ydgate, in fact, was already conscious of being fascinated by a woman strikingly '
+                text:
+                    'ydgate, in fact, was already conscious of being fascinated by a woman strikingly '
                     'different from Miss Brooke. ',
               ),
               TextSpan(
@@ -236,13 +304,24 @@ class _ReadingSample extends StatelessWidget {
           textAlign: TextAlign.justify,
         ),
         const SizedBox(height: PaperSpace.s24),
-        PaperProgressBar(value: 301 / 880, height: 3, trackColor: c.line, fillColor: c.progressSoft),
+        PaperProgressBar(
+          value: 301 / 880,
+          height: 3,
+          trackColor: c.line,
+          fillColor: c.progressSoft,
+        ),
         const SizedBox(height: PaperSpace.s10),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('Page 301 of 880', style: PaperText.small.copyWith(color: c.textFaint)),
-            Text('18 min left in chapter', style: PaperText.small.copyWith(color: c.textFaint)),
+            Text(
+              'Page 301 of 880',
+              style: PaperText.small.copyWith(color: c.textFaint),
+            ),
+            Text(
+              '18 min left in chapter',
+              style: PaperText.small.copyWith(color: c.textFaint),
+            ),
           ],
         ),
       ],
@@ -250,4 +329,5 @@ class _ReadingSample extends StatelessWidget {
   }
 }
 
-Widget _expandIf(bool expand, Widget child) => expand ? Expanded(child: child) : child;
+Widget _expandIf(bool expand, Widget child) =>
+    expand ? Expanded(child: child) : child;

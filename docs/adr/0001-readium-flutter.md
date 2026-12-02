@@ -1,6 +1,6 @@
 # ADR 0001: Readium in Flutter via `flutter_readium`
 
-- **Status:** Accepted for Android (spike S0.3.1, 2026-11-23). **iOS still to verify on a Mac.**
+- **Status:** Accepted for Android. The M2 app uses the pinned plugin for EPUB. **iOS and physical Android validation are open.**
 - **Related:** plan.md §2, S0.3.1, S0.3.3, E2.5, E3.3; ADR 0002
 
 ## Context
@@ -76,7 +76,8 @@ proves expensive.
   more than a page.
 - The "Highlight / Note" selection menu maps directly to `selectionActions`, and highlights
   are drawn with `applyDecorations` (to be verified in M3).
-- Android hosts must use `FlutterFragmentActivity`, compileSdk 37, minSdk 24 and core
-  library desugaring. `app/` adopts these when the plugin is added in M2.
+- The Android app uses `FlutterFragmentActivity`, compileSdk 37, minSdk 24 and core
+  library desugaring. The M2 reader caches the server positions list to support offline
+  scrubber seeks through `goToLocator`.
 - Re-measure page turns on a real mid-range Android phone early in M2 (the emulator numbers
   above use a desktop GPU).

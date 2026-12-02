@@ -40,7 +40,7 @@
   --reader-sepia-ink: #4A2F1C;
   --reader-dusk-bg: #4A3A30;
   --reader-dusk-ink: #E9D6B6;
-  --reader-night-bg: #1E1611;
+  --reader-night-bg: #110C09;
   --reader-night-ink: #ECDCC0;
 }
 
@@ -77,23 +77,23 @@
 }
 
 [data-theme="paper-night"] {
-  --color-bg: #1E1611;
-  --color-surface: #2A1F17;
+  --color-bg: #110C09;
+  --color-surface: #1B1410;
   --color-ink: #ECDCC0;
   --color-text-body: #D9C4A0;
   --color-text-secondary: #A08A6C;
   --color-text-tertiary: #8A7458;
   --color-text-faint: #6E5C46;
-  --color-line: #3A2C21;
+  --color-line: #2A2019;
   --color-line-strong: rgba(236, 220, 192, 0.18);
-  --color-line-button: #4A3A2C;
-  --color-track: #3E2F23;
+  --color-line-button: #3A2D22;
+  --color-track: #2E2319;
   --color-accent: #E0A04A;
   --color-on-accent: #22170E;
   --color-progress-soft: #C98A3E;
   --color-highlight: rgba(224, 160, 74, 0.24);
   --color-drop-cap: #C9A46C;
-  --color-sheet: #2E231B;
+  --color-sheet: #1E1712;
   --color-sheet-border: rgba(236, 220, 192, 0.08);
   --color-handle: rgba(236, 220, 192, 0.2);
   --color-fill-subtle: rgba(236, 220, 192, 0.06);
@@ -109,23 +109,23 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --color-bg: #1E1611;
-    --color-surface: #2A1F17;
+    --color-bg: #110C09;
+    --color-surface: #1B1410;
     --color-ink: #ECDCC0;
     --color-text-body: #D9C4A0;
     --color-text-secondary: #A08A6C;
     --color-text-tertiary: #8A7458;
     --color-text-faint: #6E5C46;
-    --color-line: #3A2C21;
+    --color-line: #2A2019;
     --color-line-strong: rgba(236, 220, 192, 0.18);
-    --color-line-button: #4A3A2C;
-    --color-track: #3E2F23;
+    --color-line-button: #3A2D22;
+    --color-track: #2E2319;
     --color-accent: #E0A04A;
     --color-on-accent: #22170E;
     --color-progress-soft: #C98A3E;
     --color-highlight: rgba(224, 160, 74, 0.24);
     --color-drop-cap: #C9A46C;
-    --color-sheet: #2E231B;
+    --color-sheet: #1E1712;
     --color-sheet-border: rgba(236, 220, 192, 0.08);
     --color-handle: rgba(236, 220, 192, 0.2);
     --color-fill-subtle: rgba(236, 220, 192, 0.06);
@@ -137,6 +137,26 @@
     --shadow-sheet: 0px -10px 40px rgba(0, 0, 0, 0.5);
     --shadow-thumb: 0px 2px 6px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="paper"] {
+    --color-text-secondary: #76614F;
+    --color-text-tertiary: #746150;
+    --color-text-faint: #73614F;
+    --color-accent: #A24B26;
+  }
+  [data-theme="paper-night"] {
+    --color-text-tertiary: #9C876B;
+    --color-text-faint: #99886F;
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --color-text-tertiary: #9C876B;
+    --color-text-faint: #99886F;
   }
 }
 

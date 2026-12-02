@@ -21,3 +21,7 @@ node_modules/
 # Spike copies of sample books / generated outputs
 /spikes/readium_spike/assets/books/
 /server/internal/rwpm/probe_tmp/
+
+# Deploy settings (tools/deploy.sh)
+deploy.env
+compose.override.yaml

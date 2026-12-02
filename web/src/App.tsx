@@ -1,100 +1,171 @@
-import { useEffect, useState } from 'react'
-import styles from './App.module.css'
-import { BookCover } from './components/BookCover'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { api, ApiError, bookPath, type BookDetail, type User } from './api'
+import { AdminPage } from './pages/AdminPage'
+import { AuthPage } from './pages/AuthPage'
+import { BookDetailPage } from './pages/BookDetailPage'
+import { LibraryPage } from './pages/LibraryPage'
+import styles from './pages/pages.module.css'
 import { applyTheme, loadTheme, type ThemeChoice } from './theme'
 
-// Static preview of the Library in the Paper design (M0). Real data arrives with the API in M1/M4.
-const SHELF: [string, string, number][] = [
-  ['Persuasion', 'Jane Austen', 1],
-  ['Moby-Dick', 'Herman Melville', 0.12],
-  ['Walden', 'H. D. Thoreau', 0.61],
-  ['Jane Eyre', 'Charlotte Brontë', 0],
-  ['The Age of Innocence', 'Edith Wharton', 0.88],
-  ['North and South', 'Elizabeth Gaskell', 0],
-  ['Bleak House', 'Charles Dickens', 0.27],
-  ['My Ántonia', 'Willa Cather', 0],
-]
+const BookReader = lazy(() => import('./reader/BookReader'))
 
-const TABS = ['Reading', 'Want to read', 'Finished', 'Collections']
+type Phase = { kind: 'loading' } | { kind: 'setup' } | { kind: 'signin' } |
+  { kind: 'ready'; user: User } | { kind: 'offline'; error: string }
+
+function navigate(path: string) {
+  history.pushState(null, '', path)
+  dispatchEvent(new PopStateEvent('popstate'))
+}
+
+function BookRoute({ id, read, user, theme, setTheme }: {
+  id: string
+  read: boolean
+  user: User
+  theme: ThemeChoice
+  setTheme: (theme: ThemeChoice) => void
+}) {
+  const [book, setBook] = useState<BookDetail>()
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const back = libraryHref()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    api<BookDetail>('GET', bookPath(id), undefined, { signal: controller.signal })
+      .then(setBook)
+      .catch((e) => { if (!controller.signal.aborted) setError(e.message) })
+    return () => controller.abort()
+  }, [id, revision])
+
+  if (error || !book) return <main className={styles.page}>
+    <a className={styles.navLink} href={back}>‹ Library</a>
+    {error ? <div className={styles.shelfStatus} role="alert">
+      <p className={styles.error}>{error}</p>
+      <button type="button" className={styles.secondaryButton} onClick={() => {
+        setError('')
+        setRevision((n) => n + 1)
+      }}>Retry</button>
+    </div> : <p className={styles.shelfStatus} role="status">Loading book…</p>}
+  </main>
+
+  return read
+    ? <Suspense fallback={<p className={styles.shelfStatus} role="status">Opening book…</p>}>
+        <BookReader book={book} user={user} theme={theme} setTheme={setTheme} />
+      </Suspense>
+    : <main className={styles.page}><BookDetailPage book={book} back={back} /></main>
+}
+
+function libraryHref() {
+  try {
+    const value = sessionStorage.getItem('monterrey.shelf')
+    if (value?.startsWith('/?')) return value
+  } catch {
+    // Browsing still works without web storage.
+  }
+  return '/'
+}
 
 export default function App() {
+  const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
+  const [path, setPath] = useState(location.pathname)
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme)
-  const [tab, setTab] = useState(0)
+  const [retry, setRetry] = useState(0)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
 
   useEffect(() => applyTheme(theme), [theme])
+  useEffect(() => {
+    const onPop = () => setPath(location.pathname)
+    const expired = () => setPhase((current) => current.kind === 'ready' ? { kind: 'signin' } : current)
+    addEventListener('popstate', onPop)
+    addEventListener('monterrey:session-expired', expired)
+    return () => {
+      removeEventListener('popstate', onPop)
+      removeEventListener('monterrey:session-expired', expired)
+    }
+  }, [])
 
-  return (
-    <main className={styles.page}>
+  useEffect(() => {
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    ;(async () => {
+      try {
+        const { needsSetup } = await api<{ needsSetup: boolean }>('GET', '/api/setup', undefined, options)
+        if (needsSetup) return setPhase({ kind: 'setup' })
+        const { user } = await api<{ user: User }>('GET', '/api/me', undefined, options)
+        setPhase({ kind: 'ready', user })
+      } catch (e) {
+        if (controller.signal.aborted) return
+        if (e instanceof ApiError && e.status === 401) setPhase({ kind: 'signin' })
+        else setPhase({ kind: 'offline', error: (e as Error).message })
+      }
+    })()
+    return () => controller.abort()
+  }, [retry])
+
+  async function signOut() {
+    setSigningOut(true)
+    setSignOutError('')
+    try {
+      await api('POST', '/api/auth/logout')
+      setPhase({ kind: 'signin' })
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) setPhase({ kind: 'signin' })
+      else setSignOutError('Could not sign out. Try again when the server is reachable.')
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
+  if (phase.kind === 'loading') return <main className={styles.authPage}><p role="status">Connecting…</p></main>
+  if (phase.kind === 'offline') return <main className={styles.authPage}>
+    <div className={styles.card}>
+      <p className={styles.error} role="alert">The server could not be reached. {phase.error}</p>
+      <button type="button" className={styles.secondaryButton} onClick={() => {
+        setPhase({ kind: 'loading' })
+        setRetry((n) => n + 1)
+      }}>Retry</button>
+    </div>
+  </main>
+  if (phase.kind === 'setup' || phase.kind === 'signin')
+    return <AuthPage mode={phase.kind} onDone={(user) => setPhase({ kind: 'ready', user })} />
+
+  const { user } = phase
+  const route = /^\/(books|read)\/([a-zA-Z0-9_-]+)$/.exec(path)
+  if (route) return <BookRoute key={path} id={route[2]} read={route[1] === 'read'} user={user} theme={theme} setTheme={setTheme} />
+
+  const onAdmin = path === '/admin' || path.startsWith('/admin/')
+  const actions = <>
+    <a href="/admin" className={`t-tab ${styles.navLink} ${styles.accountLink}`}
+      aria-current={onAdmin ? 'page' : undefined}
+      onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate('/admin') } }}
+    >{user.isAdmin ? 'Admin' : 'Account'}</a>
+    <button className={styles.circleButton} type="button" title={`Theme: ${theme}`}
+      aria-label="Switch theme"
+      onClick={() => setTheme(theme === 'system' ? 'paper-night' : theme === 'paper-night' ? 'paper' : 'system')}>
+      {theme === 'system' ? '◐' : theme === 'paper' ? '☀' : '☾'}
+    </button>
+    <button className={`${styles.avatar} t-avatar`} type="button" disabled={signingOut}
+      title={`Signed in as ${user.username}. Click to sign out.`}
+      aria-label="Sign out" onClick={() => { void signOut() }}>
+      {user.username[0]?.toUpperCase()}
+    </button>
+  </>
+
+  return <main className={styles.page}>
+    {signOutError && <p className={styles.error} role="alert">{signOutError}</p>}
+    {onAdmin ? <>
       <header className={styles.header}>
-        <h1 className="t-screen-title">Library</h1>
-        <div className={styles.headerActions}>
-          <button className={styles.circleButton} aria-label="Search">
-            <span className={styles.searchGlyph} />
-          </button>
-          <div className={`${styles.avatar} t-avatar`} aria-hidden>
-            A
-          </div>
-        </div>
+        <h1 className="t-screen-title">{user.isAdmin ? 'Admin' : 'Account'}</h1>
+        <nav className={styles.headerActions} aria-label="Account controls">
+          <a href={libraryHref()} className={`t-tab ${styles.navLink}`}
+            onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(libraryHref()) } }}
+          >Library</a>
+          {actions}
+        </nav>
       </header>
-
-      <nav className={styles.tabs} role="tablist">
-        {TABS.map((label, i) => (
-          <button
-            key={label}
-            role="tab"
-            aria-selected={i === tab}
-            className={`${styles.tab} t-tab`}
-            onClick={() => setTab(i)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-
-      <section className={styles.continueCard} aria-label="Continue reading Middlemarch">
-        <BookCover title="Middlemarch" author="George Eliot" size="card" />
-        <div className={styles.continueText}>
-          <div className={`t-eyebrow ${styles.accent}`}>Continue reading</div>
-          <div className="t-card-title">Middlemarch</div>
-          <div className={`t-body ${styles.secondary}`}>Book II · Chapter 11 · 23 min left in chapter</div>
-          <div className={styles.progressRow}>
-            <div className={styles.track}>
-              <div className={styles.fill} style={{ width: '34%' }} />
-            </div>
-            <span className={`t-status ${styles.secondary}`}>34%</span>
-          </div>
-        </div>
-      </section>
-
-      <div className={styles.shelfHeader}>
-        <h2 className="t-section-title">On your shelf</h2>
-        <span className={`t-label ${styles.tertiary}`}>Recent ▾</span>
-      </div>
-
-      <ul className={styles.grid}>
-        {SHELF.map(([title, author, pct]) => (
-          <li key={title} className={styles.gridItem}>
-            <BookCover title={title} author={author} />
-            <div className={styles.shelfTrack}>
-              <div className={styles.shelfFill} style={{ width: `${pct * 100}%` }} />
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      <footer className={styles.themeSwitch}>
-        <span className={`t-eyebrow ${styles.tertiary}`}>Theme</span>
-        {(['system', 'paper', 'paper-night'] as const).map((t) => (
-          <button
-            key={t}
-            className={`${styles.themeButton} t-label`}
-            aria-pressed={theme === t}
-            onClick={() => setTheme(t)}
-          >
-            {t === 'system' ? 'System' : t === 'paper' ? 'Paper' : 'Night'}
-          </button>
-        ))}
-      </footer>
-    </main>
-  )
+      <div className={styles.rule} />
+      <AdminPage me={user} />
+    </> : <LibraryPage key={user.id} headerActions={actions} />}
+  </main>
 }

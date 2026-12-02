@@ -7,7 +7,7 @@ void main() {
   test('handoff tokens are carried through exactly', () {
     expect(PaperColors.paper.bg, const Color(0xFFF5EEE1));
     expect(PaperColors.paper.accent, const Color(0xFFB4532A));
-    expect(PaperColors.paperNight.bg, const Color(0xFF1E1611));
+    expect(PaperColors.paperNight.bg, const Color(0xFF110C09));
     expect(PaperColors.paperNight.accent, const Color(0xFFE0A04A));
     // rgba(224,160,74,.24) -> alpha 0x3D
     expect(PaperColors.paperNight.highlight, const Color(0x3DE0A04A));

@@ -30,24 +30,35 @@ class PaperTheme extends ThemeExtension<PaperTheme> {
     isNight: true,
   );
 
+  /// Paper and Night with small text raised to WCAG AA contrast.
+  static final dayHighContrast = PaperTheme(
+    colors: PaperColors.paperHighContrast,
+    shadows: PaperShadows.paper,
+    isNight: false,
+  );
+  static final nightHighContrast = PaperTheme(
+    colors: PaperColors.paperNightHighContrast,
+    shadows: PaperShadows.paperNight,
+    isNight: true,
+  );
+
   /// Pressed state: darken ~8% by day, lighten ~8% at night.
   Color pressed(Color c) => Color.lerp(
-        c,
-        isNight ? const Color(0xFFFFFFFF) : const Color(0xFF000000),
-        PaperMotion.pressedShift,
-      )!;
+    c,
+    isNight ? const Color(0xFFFFFFFF) : const Color(0xFF000000),
+    PaperMotion.pressedShift,
+  )!;
 
   @override
   PaperTheme copyWith({
     PaperColors? colors,
     PaperShadows? shadows,
     bool? isNight,
-  }) =>
-      PaperTheme(
-        colors: colors ?? this.colors,
-        shadows: shadows ?? this.shadows,
-        isNight: isNight ?? this.isNight,
-      );
+  }) => PaperTheme(
+    colors: colors ?? this.colors,
+    shadows: shadows ?? this.shadows,
+    isNight: isNight ?? this.isNight,
+  );
 
   @override
   PaperTheme lerp(covariant PaperTheme? other, double t) {
@@ -135,7 +146,9 @@ ThemeData buildPaperTheme(PaperTheme paper) {
       color: c.sheet,
       surfaceTintColor: Colors.transparent,
       textStyle: PaperText.body.copyWith(color: c.ink),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(PaperRadius.control)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(PaperRadius.control),
+      ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.sheet,

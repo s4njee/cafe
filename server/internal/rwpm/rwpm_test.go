@@ -144,3 +144,27 @@ func TestHandlerServesManifestAndResources(t *testing.T) {
 		t.Fatalf("traversal: got %d", res.StatusCode)
 	}
 }
+
+func TestSearch(t *testing.T) {
+	p, err := Open(context.Background(), filepath.Join(sampleDir(t), "Books/george-eliot_middlemarch.epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, total := Search(context.Background(), p, "LYDGATE", 5)
+	if total < 100 || len(hits) != 5 {
+		t.Fatalf("total %d, hits %d", total, len(hits))
+	}
+	h := hits[0]
+	if h.Highlight != "Lydgate" || h.Href == "" || h.Progression < 0 || h.Progression > 1 || h.Before == "" || h.After == "" {
+		t.Fatalf("hit = %+v", h)
+	}
+	if strings.Contains(h.Before+h.After, "<") {
+		t.Fatalf("markup leaked into context: %+v", h)
+	}
+	if hits, _ := Search(context.Background(), p, "q", 5); hits != nil {
+		t.Fatal("one-character queries should return nothing")
+	}
+	if hits, total := Search(context.Background(), p, "zzqxv-not-in-the-book", 5); len(hits) != 0 || total != 0 {
+		t.Fatal("expected no hits")
+	}
+}

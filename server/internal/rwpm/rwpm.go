@@ -158,23 +158,7 @@ func (l *Library) Handler(prefix string) http.Handler {
 			writeOpenError(w, err)
 			return
 		}
-		self, _ := url.URLFromString(requestBase(r) + r.URL.Path)
-		mt := mediatype.ReadiumWebpubManifest
-		if slices.Contains(p.Manifest.Metadata.ConformsTo, manifest.ProfileDivina) {
-			mt = mediatype.ReadiumDivinaManifest
-		}
-		data, err := json.Marshal(p.Manifest.ToMap(&manifest.Link{
-			Rels:      manifest.Strings{"self"},
-			MediaType: &mt,
-			Href:      manifest.NewHREF(self),
-		}))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", mt.String())
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		_, _ = w.Write(data)
+		ServeManifest(w, r, p, RequestBase(r)+r.URL.Path)
 	})
 	mux.HandleFunc("GET "+prefix+"/{id}/{resource...}", func(w http.ResponseWriter, r *http.Request) {
 		p, err := l.get(r.Context(), r.PathValue("id"))
@@ -182,12 +166,40 @@ func (l *Library) Handler(prefix string) http.Handler {
 			writeOpenError(w, err)
 			return
 		}
-		serveResource(w, r, p, r.PathValue("resource"))
+		ServeResource(w, r, p, r.PathValue("resource"))
 	})
 	return mux
 }
 
-func serveResource(w http.ResponseWriter, r *http.Request, p *pub.Publication, resource string) {
+// ServeManifest writes the publication's RWPM with a self link of selfURL
+// (absolute). Resource hrefs in the manifest are relative to it.
+func ServeManifest(w http.ResponseWriter, r *http.Request, p *pub.Publication, selfURL string) {
+	self, err := url.URLFromString(selfURL)
+	if err != nil {
+		http.Error(w, "bad self url", http.StatusInternalServerError)
+		return
+	}
+	mt := mediatype.ReadiumWebpubManifest
+	if slices.Contains(p.Manifest.Metadata.ConformsTo, manifest.ProfileDivina) {
+		mt = mediatype.ReadiumDivinaManifest
+	}
+	data, err := json.Marshal(p.Manifest.ToMap(&manifest.Link{
+		Rels:      manifest.Strings{"self"},
+		MediaType: &mt,
+		Href:      manifest.NewHREF(self),
+	}))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", mt.String())
+	w.Header().Set("Cache-Control", "private, no-cache")
+	_, _ = w.Write(data)
+}
+
+// ServeResource writes one resource (or service document such as
+// ~readium/positions.json) of the publication, with Range support.
+func ServeResource(w http.ResponseWriter, r *http.Request, p *pub.Publication, resource string) {
 	href, err := url.URLFromDecodedPath(path.Clean(resource))
 	if err != nil {
 		http.Error(w, "bad resource path", http.StatusBadRequest)
@@ -217,7 +229,6 @@ func serveResource(w http.ResponseWriter, r *http.Request, p *pub.Publication, r
 	if ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	http.ServeContent(w, r, path.Base(resource), time.Time{}, bytes.NewReader(data))
 }
@@ -230,10 +241,64 @@ func writeOpenError(w http.ResponseWriter, err error) {
 	http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 }
 
-func requestBase(r *http.Request) string {
+// RequestBase is scheme://host of the request (honouring X-Forwarded-Proto).
+func RequestBase(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host
+}
+
+// Cache keeps recently used publications open, keyed by an opaque key (e.g.
+// book id + fingerprint, so a changed file is reopened).
+type Cache struct {
+	mu    sync.Mutex
+	max   int
+	items map[string]*pub.Publication
+	order []string // least recently used first
+}
+
+func NewCache(max int) *Cache { return &Cache{max: max, items: map[string]*pub.Publication{}} }
+
+// Get returns the cached publication for key or opens file.
+func (c *Cache) Get(ctx context.Context, key, file string) (*pub.Publication, error) {
+	c.mu.Lock()
+	if p, ok := c.items[key]; ok {
+		c.touch(key)
+		c.mu.Unlock()
+		return p, nil
+	}
+	c.mu.Unlock()
+
+	p, err := Open(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.items[key]; ok { // opened concurrently
+		p.Close()
+		c.touch(key)
+		return existing, nil
+	}
+	c.items[key] = p
+	c.order = append(c.order, key)
+	for len(c.order) > c.max {
+		old := c.order[0]
+		c.order = c.order[1:]
+		// Not closed here: a request may still be serving from it. The fetcher
+		// holds a zip reader; it is released when garbage collected.
+		delete(c.items, old)
+	}
+	return p, nil
+}
+
+func (c *Cache) touch(key string) {
+	for i, k := range c.order {
+		if k == key {
+			c.order = append(append(c.order[:i:i], c.order[i+1:]...), key)
+			return
+		}
+	}
 }

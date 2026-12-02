@@ -67,8 +67,10 @@ class PaperProgressBar extends StatelessWidget {
 
 /// Pill button: primary (accent fill) or secondary (outlined).
 class PillButton extends StatefulWidget {
-  const PillButton.primary({super.key, required this.label, this.onPressed}) : primary = true;
-  const PillButton.secondary({super.key, required this.label, this.onPressed}) : primary = false;
+  const PillButton.primary({super.key, required this.label, this.onPressed})
+    : primary = true;
+  const PillButton.secondary({super.key, required this.label, this.onPressed})
+    : primary = false;
 
   final String label;
   final VoidCallback? onPressed;
@@ -97,7 +99,10 @@ class _PillButtonState extends State<PillButton> {
         onTap: widget.onPressed,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 90),
-          padding: EdgeInsets.symmetric(horizontal: widget.primary ? 24 : 18, vertical: 13),
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.primary ? 24 : 18,
+            vertical: 13,
+          ),
           decoration: BoxDecoration(
             color: _down ? pressedBg : bg,
             borderRadius: BorderRadius.circular(PaperRadius.pill),
@@ -117,7 +122,12 @@ class _PillButtonState extends State<PillButton> {
 
 /// 40×40 outlined circle button (search) used in the Library header.
 class CircleIconButton extends StatelessWidget {
-  const CircleIconButton({super.key, required this.icon, required this.tooltip, this.onPressed});
+  const CircleIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    this.onPressed,
+  });
 
   final IconData icon;
   final String tooltip;
@@ -166,7 +176,12 @@ class Avatar extends StatelessWidget {
 
 /// Text tabs with a 2px accent underline on the active tab, over a 1px `line` rule.
 class PaperTabs extends StatelessWidget {
-  const PaperTabs({super.key, required this.labels, required this.selected, required this.onSelected});
+  const PaperTabs({
+    super.key,
+    required this.labels,
+    required this.selected,
+    required this.onSelected,
+  });
 
   final List<String> labels;
   final int selected;
@@ -176,7 +191,9 @@ class PaperTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return DecoratedBox(
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
       child: Row(
         children: [
           for (var i = 0; i < labels.length; i++) ...[
@@ -199,7 +216,9 @@ class PaperTabs extends StatelessWidget {
                   ),
                   child: Text(
                     labels[i],
-                    style: PaperText.tab.copyWith(color: i == selected ? c.ink : c.textTertiary),
+                    style: PaperText.tab.copyWith(
+                      color: i == selected ? c.ink : c.textTertiary,
+                    ),
                   ),
                 ),
               ),
@@ -214,7 +233,12 @@ class PaperTabs extends StatelessWidget {
 /// Contents-style list row: serif label left, small meta right, `line` divider,
 /// `surface` background while pressed.
 class PaperListRow extends StatefulWidget {
-  const PaperListRow({super.key, required this.title, this.trailing, this.onTap});
+  const PaperListRow({
+    super.key,
+    required this.title,
+    this.trailing,
+    this.onTap,
+  });
 
   final String title;
   final String? trailing;
@@ -230,7 +254,7 @@ class _PaperListRowState extends State<PaperListRow> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return GestureDetector(
+    final row = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: (_) => setState(() => _down = true),
       onTapCancel: () => setState(() => _down = false),
@@ -244,12 +268,24 @@ class _PaperListRowState extends State<PaperListRow> {
         ),
         child: Row(
           children: [
-            Expanded(child: Text(widget.title, style: PaperText.listItem.copyWith(color: c.ink))),
+            Expanded(
+              child: Text(
+                widget.title,
+                style: PaperText.listItem.copyWith(color: c.ink),
+              ),
+            ),
             if (widget.trailing != null)
-              Text(widget.trailing!, style: PaperText.caption.copyWith(color: c.textTertiary)),
+              Text(
+                widget.trailing!,
+                style: PaperText.caption.copyWith(color: c.textTertiary),
+              ),
           ],
         ),
       ),
+    );
+    // One node for screen readers: "<title>, <trailing>, button".
+    return MergeSemantics(
+      child: Semantics(button: widget.onTap != null, child: row),
     );
   }
 }
